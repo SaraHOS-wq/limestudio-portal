@@ -195,7 +195,15 @@ function randomToken(len = 10) {
 /* ------------------------------------------------------------------ */
 /* Windsor-synkronisering                                              */
 /* ------------------------------------------------------------------ */
+// SPÆRRE: Portalen må aldrig hente beskeder (DM'er), kommentartekster eller hvem der har kommenteret.
+// Den må kun læse statistik. Alle felter tjekkes her, før noget hentes – også hvis koden ændres senere.
+const FORBIDDEN_FIELD = /message|conversation|comment_(text|username|id|parent|timestamp|like|reply)/i;
+const ALLOWED_FIELD = /^[a-z0-9_]+$/;
+
 async function windsor(env, fields, preset) {
+  for (const f of fields) {
+    if (!ALLOWED_FIELD.test(f) || FORBIDDEN_FIELD.test(f)) throw new Error(`Feltet "${f}" er spærret i portalen`);
+  }
   const u = new URL(WINDSOR);
   u.searchParams.set('api_key', env.WINDSOR_API_KEY);
   u.searchParams.set('fields', fields.join(','));
