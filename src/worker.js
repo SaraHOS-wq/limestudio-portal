@@ -47,6 +47,7 @@ export class Store extends DurableObject {
         show_rates INTEGER DEFAULT 0, expires TEXT, created TEXT, views INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     `);
+    try { this.sql.exec("ALTER TABLE shares ADD COLUMN lang TEXT DEFAULT 'da'"); } catch (_) { /* findes allerede */ }
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
@@ -134,8 +135,8 @@ export class Store extends DurableObject {
   }
 
   createShare(s) {
-    this.q('INSERT INTO shares (token, profile, brand, level, media_ids, show_rates, expires, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      s.token, s.profile, s.brand, s.level, JSON.stringify(s.media_ids || []), s.show_rates ? 1 : 0, s.expires, new Date().toISOString());
+    this.q('INSERT INTO shares (token, profile, brand, level, media_ids, show_rates, expires, created, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      s.token, s.profile, s.brand, s.level, JSON.stringify(s.media_ids || []), s.show_rates ? 1 : 0, s.expires, new Date().toISOString(), s.lang === 'en' ? 'en' : 'da');
   }
   listShares(profile) {
     const rows = profile ? this.q('SELECT * FROM shares WHERE profile = ? ORDER BY created DESC', profile) : this.q('SELECT * FROM shares ORDER BY created DESC');
@@ -145,7 +146,7 @@ export class Store extends DurableObject {
   openShare(token) {
     const s = this.q('SELECT * FROM shares WHERE token = ?', token)[0];
     if (!s) return null;
-    if (s.expires && s.expires < new Date().toISOString()) return { expired: true };
+    if (s.expires && s.expires < new Date().toISOString()) return { expired: true, lang: s.lang };
     this.q('UPDATE shares SET views = views + 1 WHERE token = ?', token);
     return { ...s, media_ids: JSON.parse(s.media_ids || '[]') };
   }
@@ -275,11 +276,11 @@ async function publicShare(env, token) {
   const db = store(env);
   const share = await db.openShare(token);
   if (!share) return json({ error: 'Linket findes ikke.' }, 404);
-  if (share.expired) return json({ error: 'Linket er udløbet.' }, 410);
+  if (share.expired) return json({ error: 'Linket er udløbet.', lang: share.lang }, 410);
   const data = await db.profileData(share.profile, 90);
   if (!data) return json({ error: 'Profilen findes ikke længere.' }, 404);
   const p = data.profile;
-  const base = { level: share.level, brand: share.brand,
+  const base = { level: share.level, brand: share.brand, lang: share.lang || 'da',
     profile: { name: p.display_name || p.name || p.username, username: p.username, kind: p.kind, followers: p.followers, media_count: p.media_count, bio: p.bio, website: p.website } };
   if (share.level === 'kampagne') {
     const ids = new Set(share.media_ids);
@@ -325,7 +326,7 @@ async function adminApi(request, env, url) {
     const days = Number(body.expires_days) || 0;
     const token = randomToken(12);
     await db.createShare({ token, profile: String(body.profile), brand: String(body.brand || '').slice(0, 80), level,
-      media_ids: Array.isArray(body.media_ids) ? body.media_ids.map(String) : [], show_rates: !!body.show_rates,
+      media_ids: Array.isArray(body.media_ids) ? body.media_ids.map(String) : [], show_rates: !!body.show_rates, lang: body.lang,
       expires: days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null });
     return json({ token, url: `${url.origin}/b/${token}` });
   }

@@ -2,7 +2,7 @@
 const { esc, unent, fmt, pct, day, kindOf, items, followerSeries, sums, chart, audience, contentTable, grid, rings, er } = window.LS;
 const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
-  share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, created: null } };
+  share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
 const TABS = [['overview', 'Alle profiler'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand']];
 const api = async (path, opts = {}) => {
@@ -147,14 +147,16 @@ async function shareView(v, d) {
     <div class="stack" style="gap:10px"><span class="cap">Adgang</span>${levels.map(([id, t, ds]) => `<button type="button" class="choice ${sh.level === id ? 'on' : ''}" data-level="${id}"><b><span class="dot"></span>${t}</b><span>${ds}</span></button>`).join('')}</div>
     ${sh.level === 'kampagne' ? `<div class="stack" style="gap:4px"><span class="cap">Vælg kampagnens opslag og stories (${sh.media.size} valgt)</span><div style="max-height:360px;overflow:auto;border-top:1px solid #000">${recent.map((m) => `<label class="pick"><input type="checkbox" data-mid="${esc(m.id)}" ${sh.media.has(m.id) ? 'checked' : ''}><span class="tag">${LS.label(m)}</span><span class="muted" style="white-space:nowrap">${day(m.when)}</span><span class="cap2">${esc(unent(m.caption || (m.kind === 'story' ? 'Story' : '')).split('\n')[0])}</span><span class="r" style="margin-left:auto">${fmt(m.reach)}</span></label>`).join('')}</div></div>` : ''}
     ${sh.level === 'mediekit' ? `<label class="row" style="font-size:14px"><input type="checkbox" id="showRates" ${sh.rates ? 'checked' : ''}> Vis priser (rettes under Mediekit)</label>` : ''}
-    <div class="field" style="max-width:260px"><label for="exp">Linket udløber</label><select id="exp">${[[30, 'Efter 30 dage'], [60, 'Efter 60 dage'], [90, 'Efter 90 dage'], [0, 'Aldrig']].map(([n, l]) => `<option value="${n}" ${Number(sh.expires) === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="row" style="gap:24px;align-items:flex-end"><div class="field" style="min-width:200px"><label for="lng">Sprog</label><select id="lng"><option value="da" ${sh.lang === 'da' ? 'selected' : ''}>Dansk</option><option value="en" ${sh.lang === 'en' ? 'selected' : ''}>Engelsk</option></select></div>
+    <div class="field" style="min-width:220px"><label for="exp">Linket udløber</label><select id="exp">${[[30, 'Efter 30 dage'], [60, 'Efter 60 dage'], [90, 'Efter 90 dage'], [0, 'Aldrig']].map(([n, l]) => `<option value="${n}" ${Number(sh.expires) === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <p class="muted" style="font-size:13px">Brandet kan selv skifte mellem dansk og engelsk øverst på siden.</p>
     <div class="row"><button type="button" class="btn lime" id="createShare">Opret link</button></div>
     ${sh.created ? `<div class="notice row" style="justify-content:space-between"><span style="word-break:break-all">${esc(sh.created)}</span><span class="row"><button type="button" class="btn" data-copy="${esc(sh.created)}">Kopiér</button><a class="btn" href="${esc(sh.created)}" target="_blank" rel="noopener">Åbn</a></span></div>` : ''}
   </section>
   <aside class="side stack" style="gap:12px"><h2>Aktive delinger</h2><div style="border-top:1px solid #000">
     ${S.shares.length ? S.shares.map((x) => { const url = location.origin + '/b/' + x.token; const exp = x.expires && x.expires < new Date().toISOString();
       return `<div style="padding:14px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px">
-      <div class="row" style="justify-content:space-between"><span style="font-size:16px">${esc(x.brand || 'Uden navn')}</span><span class="tag">${esc(x.level)}</span></div>
+      <div class="row" style="justify-content:space-between"><span style="font-size:16px">${esc(x.brand || 'Uden navn')}</span><span class="tag">${esc(x.level)} · ${x.lang === 'en' ? 'EN' : 'DA'}</span></div>
       <span class="muted" style="font-size:13px">${x.level === 'kampagne' ? x.media_ids.length + ' stk. indhold · ' : ''}${exp ? 'Udløbet' : x.expires ? 'Udløber ' + day(x.expires) : 'Udløber aldrig'} · set ${x.views} gange</span>
       <div class="row" style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;gap:16px"><button type="button" data-copy="${esc(url)}" style="text-decoration:underline">Kopiér</button><a href="${esc(url)}" target="_blank" rel="noopener">Åbn</a><button type="button" data-del="${esc(x.token)}" style="text-decoration:underline">Luk adgang</button></div></div>`; }).join('') : '<p class="empty">Ingen delinger endnu.</p>'}
   </div><p class="muted" style="font-size:13px">Brands skal ikke logge ind. De ser kun det, du har valgt, og tallene opdateres automatisk.</p></aside></div>`;
@@ -185,7 +187,7 @@ document.addEventListener('click', async (e) => {
   if (t.id === 'createShare') {
     const sh = S.share; sh.brand = $('#brand').value.trim(); sh.expires = Number($('#exp').value);
     if (sh.level === 'kampagne' && !sh.media.size) return toast('Vælg mindst ét opslag eller én story');
-    const r = await api('/shares', { method: 'POST', body: { profile: S.cur, brand: sh.brand, level: sh.level, media_ids: [...sh.media], expires_days: sh.expires, show_rates: sh.rates } });
+    const r = await api('/shares', { method: 'POST', body: { profile: S.cur, brand: sh.brand, level: sh.level, media_ids: [...sh.media], expires_days: sh.expires, show_rates: sh.rates, lang: sh.lang } });
     sh.created = r.url; toast('Link oprettet'); return show();
   }
   if (t.id === 'saveRates') {
@@ -200,6 +202,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.mid) { el.checked ? S.share.media.add(el.dataset.mid) : S.share.media.delete(el.dataset.mid); const c = el.closest('.stack').querySelector('.cap'); if (c) c.textContent = `Vælg kampagnens opslag og stories (${S.share.media.size} valgt)`; }
   if (el.id === 'showRates' || el.id === 'kitRates') S.share.rates = el.checked;
   if (el.id === 'exp') S.share.expires = Number(el.value);
+  if (el.id === 'lng') S.share.lang = el.value;
   if (el.id === 'kind') api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { kind: el.value } }).then(async () => { S.data = {}; S.profiles = await api('/profiles'); renderChrome(); toast('Gemt'); });
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value; });
