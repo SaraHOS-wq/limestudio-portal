@@ -1,0 +1,30 @@
+name = "limestudio-portal"
+main = "src/worker.js"
+compatibility_date = "2025-10-01"
+account_id = "85e33daadf703ff6870b71f28a6bdaa2"
+
+# Statiske filer (portalens sider). Workeren kører først, så login kan tjekkes.
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+
+# Database: SQLite i en Durable Object (kræver ingen ekstra Cloudflare-rettigheder)
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "Store"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Store"]
+
+# Hent tal fra Windsor hver nat kl. 04:00 UTC (stories gemmes før de forsvinder)
+[triggers]
+crons = ["0 4 * * *", "0 16 * * *"]
+
+# Hemmeligheder sættes i Cloudflare (Settings → Variables and Secrets), ikke her:
+#   ADMIN_EMAIL       – din login-mail
+#   ADMIN_PASSWORD    – din adgangskode
+#   SESSION_SECRET    – tilfældig lang streng
+#   WINDSOR_API_KEY   – nøglen fra Windsor

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Log ind · Limestudio Portal</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="top"><span class="brandmark">Limestudio · Portal</span></header>
+<main style="max-width:440px;padding-top:12vh">
+  <div class="stack">
+    <span class="cap">Kun for Limestudio</span>
+    <h1>Log ind</h1>
+  </div>
+  <p id="fejl" class="notice" hidden>Forkert mail eller adgangskode. Prøv igen.</p>
+  <form method="POST" action="/login" style="display:flex;flex-direction:column;gap:22px">
+    <div class="field"><label for="email">Mail</label><input id="email" name="email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="password">Adgangskode</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <button class="btn lime" type="submit" style="align-self:flex-start">Log ind →</button>
+  </form>
+</main>
+<script>if (location.search.includes('fejl')) document.getElementById('fejl').hidden = false;</script>
+</body>
+</html>
