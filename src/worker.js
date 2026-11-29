@@ -147,6 +147,8 @@ export class Store extends DurableObject {
 /* Hjælpere                                                            */
 /* ------------------------------------------------------------------ */
 function isoDay(offset = 0) { const d = new Date(); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); }
+// Windsor sender HTML-escapede tekster og links (&amp;), så de rulles tilbage her
+const un = (v) => (v === null || v === undefined ? null : String(v).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
 const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
@@ -207,7 +209,7 @@ async function runSync(env) {
     const rows = await windsor(env, ['account_id', 'username', 'name', 'followers_count', 'follows_count', 'media_count', 'biography', 'website']);
     for (const r of rows) {
       if (!r.account_id) continue;
-      await db.upsertProfile({ id: String(r.account_id), username: r.username, name: r.name, bio: r.biography, website: r.website,
+      await db.upsertProfile({ id: String(r.account_id), username: r.username, name: un(r.name), bio: un(r.biography), website: un(r.website),
         followers: num(r.followers_count), follows: num(r.follows_count), media_count: num(r.media_count), updated: now });
       await db.upsertDaily([{ profile: String(r.account_id), date: today, followers: num(r.followers_count) }]);
     }
@@ -226,7 +228,7 @@ async function runSync(env) {
       'media_comments_count', 'media_saved', 'media_shares', 'media_reel_avg_watch_time', 'media_reel_skip_rate'], 'last_90d');
     await db.upsertMedia(rows.filter((r) => r.media_id && r.account_id).map((r) => ({
       id: String(r.media_id), profile: String(r.account_id), date: r.date, ts: r.timestamp, type: r.media_type, product: r.media_product_type,
-      caption: r.media_caption, permalink: r.media_permalink, url: r.media_url, thumb: r.media_thumbnail_url,
+      caption: un(r.media_caption), permalink: un(r.media_permalink), url: un(r.media_url), thumb: un(r.media_thumbnail_url),
       reach: num(r.media_reach), views: num(r.media_views), engagement: num(r.media_engagement), likes: num(r.media_like_count),
       comments: num(r.media_comments_count), saved: num(r.media_saved), shares: num(r.media_shares),
       avg_watch: num(r.media_reel_avg_watch_time), skip_rate: num(r.media_reel_skip_rate), updated: now })));
@@ -237,7 +239,7 @@ async function runSync(env) {
     await db.upsertStories(rows.filter((r) => r.story_id && r.account_id).map((r) => ({
       id: String(r.story_id), profile: String(r.account_id), ts: r.story_timestamp, reach: num(r.story_reach), views: num(r.story_views),
       replies: num(r.story_replies), shares: num(r.story_shares), exits: null, interactions: num(r.story_interactions),
-      thumb: r.story_thumbnail_url, permalink: r.story_permalink, updated: now })));
+      thumb: un(r.story_thumbnail_url), permalink: un(r.story_permalink), updated: now })));
   });
   await step('stories (navigation)', async () => {
     const rows = await windsor(env, ['account_id', 'story_id', 'story_exits'], 'last_3d');
@@ -290,6 +292,16 @@ async function adminApi(request, env, url) {
   const method = request.method;
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
+  // Kun til lokal test (DEV_SEED sættes aldrig i den rigtige portal)
+  if (path === '/dev/seed' && method === 'POST' && env.DEV_SEED === '1') {
+    for (const p of body.profiles || []) await db.upsertProfile(p);
+    await db.upsertDaily(body.daily || []);
+    await db.upsertMedia(body.media || []);
+    await db.upsertStories(body.stories || []);
+    for (const a of body.audience || []) await db.replaceAudience(a.profile, a.dim, a.rows);
+    await db.setMeta('lastSync', { at: new Date().toISOString(), errors: [] });
+    return json({ ok: true });
+  }
   if (path === '/status') return json({ windsor: !!env.WINDSOR_API_KEY, lastSync: await db.getMeta('lastSync') });
   if (path === '/sync' && method === 'POST') {
     try { return json(await runSync(env)); } catch (e) { return json({ error: e.message }, 500); }

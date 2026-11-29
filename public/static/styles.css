@@ -82,7 +82,7 @@ th:first-child,td:first-child{padding-left:0}
 .gtabs{display:flex;justify-content:center;gap:40px;border-top:1px solid #e0e0e0}
 .gtabs button{min-height:44px;border-top:1px solid transparent;margin-top:-1px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--mid)}
 .gtabs button.on{border-top-color:#000;color:#000}
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;max-width:940px}
 .tile{position:relative;overflow:hidden;aspect-ratio:3/4;background:#e6e6e3;display:block;outline:none}
 .tile img{width:100%;height:100%;object-fit:cover;display:block}
 .tile .badge{position:absolute;top:8px;right:8px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;background:rgba(0,0,0,.55);color:#fff;padding:3px 6px}

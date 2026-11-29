@@ -14,7 +14,7 @@ const api = async (path, opts = {}) => {
 };
 const toast = (t) => { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 2600); };
 const nameOf = (p) => p.display_name || p.name || p.username;
-const initials = (p) => nameOf(p).split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+const initials = (p) => { const w = nameOf(p).split(/\s+/).filter((x) => x.length > 2 || /^[A-ZÆØÅ]/.test(x)); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
 
 async function load() {
   const [profiles, status] = await Promise.all([api('/profiles'), api('/status')]);
@@ -85,7 +85,8 @@ function dashboard(v, d) {
   const avgEr = media.length ? media.reduce((a, m) => a + (er(m) || 0), 0) / media.length : null;
   const list = filtered(d);
   v.innerHTML = `
-  <section class="head"><div class="stack"><span class="cap">${esc(p.kind)} · Instagram</span><h1>${esc(nameOf(p))}</h1><span class="muted">@${esc(p.username)} · ${fmt(p.followers)} følgere · ${fmt(p.media_count)} opslag</span></div>
+  <section class="head"><div class="stack"><span class="cap">${esc(p.kind)} · Instagram</span><h1>${esc(nameOf(p))}</h1><span class="muted">@${esc(p.username)} · ${fmt(p.followers)} følgere · ${fmt(p.media_count)} opslag ·
+      <select id="kind" aria-label="Type" style="border:0;border-bottom:1px solid #ccc;background:none;font-size:14px">${['Creator', 'Brand'].map((k) => `<option ${p.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></span></div>
     <div class="row">${[7, 30, 90].map((n) => `<button type="button" class="pill ${S.range === n ? 'on' : ''}" data-range="${n}">${n} dage</button>`).join('')}
       <button type="button" class="btn lime" data-tab="share">Del med brand →</button></div></section>
   <section class="kpis">
@@ -199,6 +200,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.mid) { el.checked ? S.share.media.add(el.dataset.mid) : S.share.media.delete(el.dataset.mid); const c = el.closest('.stack').querySelector('.cap'); if (c) c.textContent = `Vælg kampagnens opslag og stories (${S.share.media.size} valgt)`; }
   if (el.id === 'showRates' || el.id === 'kitRates') S.share.rates = el.checked;
   if (el.id === 'exp') S.share.expires = Number(el.value);
+  if (el.id === 'kind') api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { kind: el.value } }).then(async () => { S.data = {}; S.profiles = await api('/profiles'); renderChrome(); toast('Gemt'); });
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value; });
 

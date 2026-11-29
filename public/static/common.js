@@ -89,7 +89,7 @@ window.LS = (() => {
       const cap = isS ? 'Story' : unent(m.caption || '').split('\n')[0];
       const link = m.permalink ? `<a href="${esc(m.permalink)}" target="_blank" rel="noopener" style="text-decoration:none">` : '<span>';
       return `<tr>
-        <td>${link}<span class="cell">${src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="thumb"></span>'}
+        <td>${link}<span class="cell">${src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<span class="thumb"></span>'}
           <span class="stack" style="gap:3px"><span class="cap2">${esc(cap) || '–'}</span><span><span class="tag">${label(m)}</span></span></span></span>${m.permalink ? '</a>' : '</span>'}</td>
         <td class="muted" style="white-space:nowrap">${day(m.when)}</td>
         <td class="r">${fmt(m.reach)}</td><td class="r">${fmt(m.views)}</td>
@@ -105,7 +105,7 @@ window.LS = (() => {
     return `<div class="grid">${media.map((m) => {
       const src = img(m);
       return `<a class="tile" href="${esc(m.permalink || '#')}" target="_blank" rel="noopener" aria-label="${esc(unent(m.caption || '').slice(0, 80))}">
-        ${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+        ${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}
         ${kindOf(m) === 'Reel' ? '<span class="badge">Reel</span>' : m.type === 'CAROUSEL_ALBUM' ? '<span class="badge">Karrusel</span>' : ''}
         <span class="ov"><span style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#bdbdbd">${label(m)} · ${day(m.when || m.date)}</span>
           <span class="cap2" style="font-size:13px">${esc(unent(m.caption || '').split('\n')[0])}</span>
@@ -117,7 +117,7 @@ window.LS = (() => {
   function rings(stories) {
     if (!stories.length) return '<p class="muted" style="font-size:13px">Stories vises her, når portalen har gemt nogen. De gemmes to gange i døgnet.</p>';
     return `<div class="rings">${stories.slice(0, 20).map((s) => `<div class="ring" tabindex="0">
-      <span class="o">${s.thumb ? `<img src="${esc(s.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span></span>'}</span>
+      <span class="o">${s.thumb ? `<img src="${esc(s.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<span></span>'}</span>
       <span style="font-size:11px">${day(s.ts)}</span>
       <span class="tip">Rækkevidde ${fmt(s.reach)}<br>Visninger ${fmt(s.views)}<br>Svar ${fmt(s.replies)} · Delt ${fmt(s.shares)}${s.exits ? `<br>Forlod ${fmt(s.exits)}` : ''}</span></div>`).join('')}</div>`;
   }
