@@ -2,6 +2,14 @@
 // Henter Instagram-tal via Windsor.ai, gemmer dem i SQLite (Durable Object) og
 // serverer admin-portalen (kun med login) samt offentlige brand-links (/b/<token>).
 import { DurableObject } from 'cloudflare:workers';
+import FILES from './files.generated.js';
+
+const serve = (file) => {
+  const f = FILES[file];
+  if (!f) return new Response('Ikke fundet', { status: 404 });
+  return new Response(f[0], { headers: { 'content-type': f[1], 'cache-control': file.startsWith('/static/') ? 'public, max-age=300' : 'no-store',
+    'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' } });
+};
 
 const WINDSOR = 'https://connectors.windsor.ai/instagram';
 const COOKIE = 'ls_session';
@@ -328,7 +336,7 @@ async function adminApi(request, env, url) {
 /* ------------------------------------------------------------------ */
 /* Router                                                              */
 /* ------------------------------------------------------------------ */
-const page = (env, request, file) => env.ASSETS.fetch(new Request(new URL(file, request.url), request));
+const page = (_env, _request, file) => serve(file);
 
 export default {
   async fetch(request, env) {
@@ -351,7 +359,8 @@ export default {
     // Offentlige brand-links
     if (p.startsWith('/api/public/share/')) return publicShare(env, p.split('/').pop());
     if (p.startsWith('/b/')) return page(env, request, '/brand.html');
-    if (p.startsWith('/static/') || p === '/favicon.ico') return env.ASSETS.fetch(request);
+    if (p.startsWith('/static/')) return serve(p);
+    if (p === '/favicon.ico') return new Response(null, { status: 204 });
 
     // Alt andet kræver login
     if (!(await isAuthed(request, env))) {

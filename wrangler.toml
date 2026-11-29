@@ -3,12 +3,10 @@ main = "src/worker.js"
 compatibility_date = "2025-10-01"
 account_id = "85e33daadf703ff6870b71f28a6bdaa2"
 
-# Statiske filer (portalens sider). Workeren kører først, så login kan tjekkes.
-[assets]
-directory = "public"
-binding = "ASSETS"
-run_worker_first = true
-html_handling = "none"
+# Portalens sider pakkes ind i workeren som tekst (ingen separat fil-upload).
+[build]
+command = "node scripts/embed.mjs"
+watch_dir = "public"
 
 # Database: SQLite i en Durable Object (kræver ingen ekstra Cloudflare-rettigheder)
 [[durable_objects.bindings]]
