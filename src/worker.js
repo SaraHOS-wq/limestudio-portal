@@ -13,7 +13,7 @@ const serve = (file) => {
 
 const WINDSOR = 'https://connectors.windsor.ai/instagram';
 const COOKIE = 'ls_session';
-const SESSION_DAYS = 30;
+const SESSION_DAYS = 90; // fornyes automatisk, hver gang portalen åbnes
 
 /* ------------------------------------------------------------------ */
 /* Database                                                            */
@@ -48,6 +48,9 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     `);
     try { this.sql.exec("ALTER TABLE shares ADD COLUMN lang TEXT DEFAULT 'da'"); } catch (_) { /* findes allerede */ }
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, profiles TEXT DEFAULT '[]', sections TEXT DEFAULT '["dashboard","profile"]',
+      pass_hash TEXT, pass_salt TEXT, invite TEXT, invite_expires TEXT, active INTEGER DEFAULT 1, created TEXT, last_login TEXT)`);
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
@@ -143,6 +146,42 @@ export class Store extends DurableObject {
     return rows.map((r) => ({ ...r, media_ids: JSON.parse(r.media_ids || '[]') }));
   }
   deleteShare(token) { this.q('DELETE FROM shares WHERE token = ?', token); }
+  // ---- brugere (læseadgang for klienter, fx Sarah)
+  publicUser(u) {
+    if (!u) return null;
+    return { id: u.id, email: u.email, name: u.name, profiles: JSON.parse(u.profiles || '[]'), sections: JSON.parse(u.sections || '[]'),
+      active: !!u.active, hasPassword: !!u.pass_hash, invitePending: !!u.invite && !u.pass_hash, created: u.created, last_login: u.last_login };
+  }
+  listUsers() { return this.q('SELECT * FROM users ORDER BY created').map((u) => this.publicUser(u)); }
+  getUser(id) { return this.publicUser(this.q('SELECT * FROM users WHERE id = ?', id)[0]); }
+  userForLogin(email) { return this.q('SELECT * FROM users WHERE email = ? AND active = 1', String(email).trim().toLowerCase())[0] || null; }
+  createUser(u) {
+    if (this.q('SELECT id FROM users WHERE email = ?', u.email)[0]) return { error: 'Der findes allerede en bruger med den mail.' };
+    this.q(`INSERT INTO users (id, email, name, profiles, sections, invite, invite_expires, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      u.id, u.email, u.name, JSON.stringify(u.profiles), JSON.stringify(u.sections), u.invite, u.invite_expires, new Date().toISOString());
+    return { ok: true };
+  }
+  updateUser(id, f) {
+    if (f.profiles) this.q('UPDATE users SET profiles = ? WHERE id = ?', JSON.stringify(f.profiles), id);
+    if (f.sections) this.q('UPDATE users SET sections = ? WHERE id = ?', JSON.stringify(f.sections), id);
+    if (f.name !== undefined) this.q('UPDATE users SET name = ? WHERE id = ?', f.name, id);
+    if (f.active !== undefined) this.q('UPDATE users SET active = ? WHERE id = ?', f.active ? 1 : 0, id);
+    if (f.invite) this.q('UPDATE users SET invite = ?, invite_expires = ? WHERE id = ?', f.invite, f.invite_expires, id);
+  }
+  deleteUser(id) { this.q('DELETE FROM users WHERE id = ?', id); }
+  inviteUser(token) {
+    const u = this.q('SELECT * FROM users WHERE invite = ? AND active = 1', token)[0];
+    if (!u || (u.invite_expires && u.invite_expires < new Date().toISOString())) return null;
+    return { id: u.id, email: u.email, name: u.name };
+  }
+  setPassword(token, hash, salt) {
+    const u = this.inviteUser(token);
+    if (!u) return false;
+    this.q('UPDATE users SET pass_hash = ?, pass_salt = ?, invite = NULL, invite_expires = NULL WHERE id = ?', hash, salt, u.id);
+    return true;
+  }
+  touchLogin(id) { this.q('UPDATE users SET last_login = ? WHERE id = ?', new Date().toISOString(), id); }
+
   openShare(token) {
     const s = this.q('SELECT * FROM shares WHERE token = ?', token)[0];
     if (!s) return null;
@@ -174,17 +213,30 @@ function safeEqual(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] || 0) ^ (y[i] || 0);
   return diff === 0;
 }
-async function makeSession(env) {
+async function makeSession(env, uid = 'admin') {
   const exp = Date.now() + SESSION_DAYS * 864e5;
-  return `${exp}.${await hmac(env.SESSION_SECRET, 'admin.' + exp)}`;
+  return `${exp}.${uid}.${await hmac(env.SESSION_SECRET, uid + '.' + exp)}`;
 }
-async function isAuthed(request, env) {
-  if (!env.SESSION_SECRET) return false;
+// Returnerer { role: 'admin' } eller { role: 'viewer', user } – eller null, hvis ikke logget ind.
+async function getSession(request, env) {
+  if (!env.SESSION_SECRET) return null;
   const c = (request.headers.get('cookie') || '').split(/;\s*/).find((x) => x.startsWith(COOKIE + '='));
-  if (!c) return false;
-  const [exp, sig] = c.slice(COOKIE.length + 1).split('.');
-  if (!exp || !sig || Number(exp) < Date.now()) return false;
-  return safeEqual(sig, await hmac(env.SESSION_SECRET, 'admin.' + exp));
+  if (!c) return null;
+  const parts = c.slice(COOKIE.length + 1).split('.');
+  const [exp, uid, sig] = parts.length === 2 ? [parts[0], 'admin', parts[1]] : parts;
+  if (!exp || !sig || Number(exp) < Date.now()) return null;
+  if (!safeEqual(sig, await hmac(env.SESSION_SECRET, uid + '.' + exp))) return null;
+  if (uid === 'admin') return { role: 'admin' };
+  const user = await store(env).getUser(uid);
+  if (!user || !user.active) return null;
+  return { role: 'viewer', user };
+}
+// Adgangskoder for klienter gemmes som PBKDF2-hash (aldrig i klartekst)
+async function hashPassword(password, saltB64) {
+  const salt = saltB64 ? Uint8Array.from(atob(saltB64), (ch) => ch.charCodeAt(0)) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100000 }, key, 256);
+  return { hash: b64url(bits), salt: btoa(String.fromCharCode(...salt)) };
 }
 function randomToken(len = 10) {
   const a = 'abcdefghijkmnpqrstuvwxyz23456789';
@@ -232,17 +284,17 @@ async function runSync(env) {
     }
   });
   await step('dagstal (rækkevidde, følgere)', async () => {
-    const rows = await windsor(env, ['date', 'account_id', 'reach', 'follower_count'], 'last_30d');
+    const rows = await windsor(env, ['date', 'account_id', 'reach', 'follower_count'], 'last_30dT');
     await db.upsertDaily(rows.filter((r) => r.account_id && r.date).map((r) => ({ profile: String(r.account_id), date: r.date, reach: num(r.reach), new_followers: num(r.follower_count) })));
   });
   await step('dagstal (visninger, interaktioner)', async () => {
-    const rows = await windsor(env, ['date', 'account_id', 'views', 'total_interactions'], 'last_30d');
+    const rows = await windsor(env, ['date', 'account_id', 'views', 'total_interactions'], 'last_30dT');
     await db.upsertDaily(rows.filter((r) => r.account_id && r.date).map((r) => ({ profile: String(r.account_id), date: r.date, views: num(r.views), interactions: num(r.total_interactions) })));
   });
   await step('opslag og reels', async () => {
     const rows = await windsor(env, ['account_id', 'media_id', 'date', 'timestamp', 'media_type', 'media_product_type', 'media_caption',
       'media_permalink', 'media_url', 'media_thumbnail_url', 'media_reach', 'media_views', 'media_engagement', 'media_like_count',
-      'media_comments_count', 'media_saved', 'media_shares', 'media_reel_avg_watch_time', 'media_reel_skip_rate'], 'last_90d');
+      'media_comments_count', 'media_saved', 'media_shares', 'media_reel_avg_watch_time', 'media_reel_skip_rate'], 'last_90dT');
     await db.upsertMedia(rows.filter((r) => r.media_id && r.account_id).map((r) => ({
       id: String(r.media_id), profile: String(r.account_id), date: r.date, ts: r.timestamp, type: r.media_type, product: r.media_product_type,
       caption: un(r.media_caption), permalink: un(r.media_permalink), url: un(r.media_url), thumb: un(r.media_thumbnail_url),
@@ -252,14 +304,14 @@ async function runSync(env) {
   });
   await step('stories', async () => {
     const rows = await windsor(env, ['account_id', 'story_id', 'story_timestamp', 'story_reach', 'story_views', 'story_replies',
-      'story_shares', 'story_interactions', 'story_thumbnail_url', 'story_permalink'], 'last_3d');
+      'story_shares', 'story_interactions', 'story_thumbnail_url', 'story_permalink'], 'last_3dT');
     await db.upsertStories(rows.filter((r) => r.story_id && r.account_id).map((r) => ({
       id: String(r.story_id), profile: String(r.account_id), ts: r.story_timestamp, reach: num(r.story_reach), views: num(r.story_views),
       replies: num(r.story_replies), shares: num(r.story_shares), exits: null, interactions: num(r.story_interactions),
       thumb: un(r.story_thumbnail_url), permalink: un(r.story_permalink), updated: now })));
   });
   await step('stories (navigation)', async () => {
-    const rows = await windsor(env, ['account_id', 'story_id', 'story_exits'], 'last_3d');
+    const rows = await windsor(env, ['account_id', 'story_id', 'story_exits'], 'last_3dT');
     await db.upsertStories(rows.filter((r) => r.story_id && r.account_id).map((r) => ({ id: String(r.story_id), profile: String(r.account_id), exits: num(r.story_exits), updated: now })));
   });
   const audience = async (dim, fields, nameKey, sizeKey) => step(`publikum (${dim})`, async () => {
@@ -303,12 +355,57 @@ async function publicShare(env, token) {
 /* ------------------------------------------------------------------ */
 /* Admin-API                                                           */
 /* ------------------------------------------------------------------ */
+async function viewerApi(request, env, url, user) {
+  const db = store(env);
+  const path = url.pathname.replace(/^\/api/, '');
+  if (request.method !== 'GET') return json({ error: 'Ikke tilladt' }, 403);
+  const allowed = new Set(user.profiles);
+  if (path === '/me') return json({ role: 'viewer', name: user.name, email: user.email, sections: user.sections, profiles: user.profiles });
+  if (path === '/status') return json({ windsor: true, lastSync: await db.getMeta('lastSync') });
+  if (path === '/profiles') return json((await db.listProfiles()).filter((p) => allowed.has(p.id)).map((p) => ({ ...p, shares: 0 })));
+  const m = path.match(/^\/profiles\/([^/]+)$/);
+  if (m) {
+    const id = decodeURIComponent(m[1]);
+    if (!allowed.has(id)) return json({ error: 'Ikke tilladt' }, 403);
+    const d = await db.profileData(id);
+    return d ? json(d) : json({ error: 'Ikke fundet' }, 404);
+  }
+  return json({ error: 'Ikke tilladt' }, 403);
+}
+
 async function adminApi(request, env, url) {
   const db = store(env);
   const path = url.pathname.replace(/^\/api/, '');
   const method = request.method;
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
+  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'dashboard', 'profile', 'kit', 'share', 'users'] });
+  // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
+  const SECTIONS = ['dashboard', 'profile', 'kit'];
+  const cleanUser = (b) => ({ profiles: Array.isArray(b.profiles) ? b.profiles.map(String) : undefined,
+    sections: Array.isArray(b.sections) ? b.sections.filter((s) => SECTIONS.includes(s)) : undefined });
+  if (path === '/users' && method === 'GET') return json(await db.listUsers());
+  if (path === '/users' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'Ugyldig mail' }, 400);
+    if (env.ADMIN_EMAIL && email === String(env.ADMIN_EMAIL).trim().toLowerCase()) return json({ error: 'Den mail bruges til admin.' }, 400);
+    const invite = randomToken(24);
+    const c = cleanUser(body);
+    const r = await db.createUser({ id: 'u_' + randomToken(10), email, name: String(body.name || '').slice(0, 80), profiles: c.profiles || [],
+      sections: c.sections && c.sections.length ? c.sections : ['dashboard', 'profile'], invite, invite_expires: new Date(Date.now() + 14 * 864e5).toISOString() });
+    if (r.error) return json(r, 400);
+    return json({ ok: true, invite: `${url.origin}/invite/${invite}` });
+  }
+  if ((m = path.match(/^\/users\/([^/]+)$/))) {
+    const id = decodeURIComponent(m[1]);
+    if (method === 'PATCH') { const c = cleanUser(body); await db.updateUser(id, { ...c, active: body.active, name: body.name }); return json({ ok: true }); }
+    if (method === 'DELETE') { await db.deleteUser(id); return json({ ok: true }); }
+  }
+  if ((m = path.match(/^\/users\/([^/]+)\/invite$/)) && method === 'POST') {
+    const invite = randomToken(24);
+    await db.updateUser(decodeURIComponent(m[1]), { invite, invite_expires: new Date(Date.now() + 14 * 864e5).toISOString() });
+    return json({ invite: `${url.origin}/invite/${invite}` });
+  }
   // Kun til lokal test (DEV_SEED sættes aldrig i den rigtige portal)
   if (path === '/dev/seed' && method === 'POST' && env.DEV_SEED === '1') {
     for (const p of body.profiles || []) await db.upsertProfile(p);
@@ -355,12 +452,31 @@ export default {
     // Login
     if (p === '/login' && request.method === 'POST') {
       const f = await request.formData();
-      const ok = env.ADMIN_EMAIL && env.ADMIN_PASSWORD && env.SESSION_SECRET &&
-        safeEqual(String(f.get('email') || '').trim().toLowerCase(), String(env.ADMIN_EMAIL).trim().toLowerCase()) &&
-        safeEqual(String(f.get('password') || ''), env.ADMIN_PASSWORD);
-      if (!ok) return Response.redirect(`${url.origin}/login?fejl=1`, 303);
+      const email = String(f.get('email') || '').trim().toLowerCase(), password = String(f.get('password') || '');
+      let uid = null;
+      if (env.ADMIN_EMAIL && env.ADMIN_PASSWORD && env.SESSION_SECRET && safeEqual(email, String(env.ADMIN_EMAIL).trim().toLowerCase()) && safeEqual(password, env.ADMIN_PASSWORD)) uid = 'admin';
+      else if (env.SESSION_SECRET) {
+        const u = await store(env).userForLogin(email);
+        if (u && u.pass_hash && safeEqual((await hashPassword(password, u.pass_salt)).hash, u.pass_hash)) { uid = u.id; await store(env).touchLogin(u.id); }
+      }
+      if (!uid) return Response.redirect(`${url.origin}/login?fejl=1`, 303);
       return new Response(null, { status: 303, headers: { location: '/',
-        'set-cookie': `${COOKIE}=${await makeSession(env)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` } });
+        'set-cookie': `${COOKIE}=${await makeSession(env, uid)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` } });
+    }
+    // Invitation: brugeren vælger selv sin adgangskode
+    if (p.startsWith('/invite/')) {
+      const token = p.split('/').pop();
+      const u = await store(env).inviteUser(token);
+      if (request.method === 'POST') {
+        const f = await request.formData();
+        const pw = String(f.get('password') || ''), pw2 = String(f.get('password2') || '');
+        if (!u) return Response.redirect(`${url.origin}${p}`, 303);
+        if (pw.length < 10 || pw !== pw2) return Response.redirect(`${url.origin}${p}?fejl=1`, 303);
+        const { hash, salt } = await hashPassword(pw);
+        await store(env).setPassword(token, hash, salt);
+        return Response.redirect(`${url.origin}/login?klar=1`, 303);
+      }
+      return page(env, request, u ? '/invite.html' : '/invite-expired.html');
     }
     if (p === '/login') return page(env, request, '/login.html');
     if (p === '/logout') return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` } });
@@ -372,12 +488,17 @@ export default {
     if (p === '/favicon.ico') return new Response(null, { status: 204 });
 
     // Alt andet kræver login
-    if (!(await isAuthed(request, env))) {
+    const session = await getSession(request, env);
+    if (!session) {
       if (p.startsWith('/api/')) return json({ error: 'Log ind' }, 401);
       return Response.redirect(`${url.origin}/login`, 302);
     }
-    if (p.startsWith('/api/')) return adminApi(request, env, url);
-    return page(env, request, '/index.html');
+    if (p.startsWith('/api/')) return session.role === 'admin' ? adminApi(request, env, url) : viewerApi(request, env, url, session.user);
+    // Hold brugeren logget ind: hver gang portalen åbnes, forlænges login med 90 dage
+    const res = await page(env, request, '/index.html');
+    const fresh = new Response(res.body, res);
+    fresh.headers.append('set-cookie', `${COOKIE}=${await makeSession(env, session.role === 'admin' ? 'admin' : session.user.id)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`);
+    return fresh;
   },
 
   async scheduled(_event, env, ctx) {

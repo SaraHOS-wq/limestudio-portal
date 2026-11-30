@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Vælg adgangskode · Limestudio Portal</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="top"><span class="brandmark">Limestudio · Portal</span></header>
+<main style="max-width:480px;padding-top:10vh">
+  <div class="stack">
+    <span class="cap">Du er inviteret af Limestudio</span>
+    <h1>Vælg din adgangskode</h1>
+    <p class="muted">Vælg en adgangskode på mindst 10 tegn. Du logger derefter ind med din mail og koden. Limestudio kan ikke se den.</p>
+  </div>
+  <p id="fejl" class="notice" hidden>Koderne skal være ens og mindst 10 tegn. Prøv igen.</p>
+  <form method="POST" style="display:flex;flex-direction:column;gap:22px">
+    <div class="field"><label for="password">Adgangskode</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="10" required></div>
+    <div class="field"><label for="password2">Gentag adgangskode</label><input id="password2" name="password2" type="password" autocomplete="new-password" minlength="10" required></div>
+    <button class="btn lime" type="submit" style="align-self:flex-start">Gem og gå til login →</button>
+  </form>
+</main>
+<script>if (location.search.includes('fejl')) document.getElementById('fejl').hidden = false;</script>
+</body>
+</html>

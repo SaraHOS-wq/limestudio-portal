@@ -4,7 +4,9 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const TABS = [['overview', 'Alle profiler'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const admin = () => S.me && S.me.role === 'admin';
+const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 const api = async (path, opts = {}) => {
   const r = await fetch('/api' + path, { headers: { 'content-type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
@@ -17,9 +19,14 @@ const nameOf = (p) => p.display_name || p.name || p.username;
 const initials = (p) => { const w = nameOf(p).split(/\s+/).filter((x) => x.length > 2 || /^[A-ZÆØÅ]/.test(x)); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
 
 async function load() {
+  if (!S.me) {
+    S.me = await api('/me');
+    if (!admin()) { S.tab = S.me.sections[0] || 'dashboard'; document.body.classList.add('viewer'); $('#syncBtn').remove(); }
+  }
   const [profiles, status] = await Promise.all([api('/profiles'), api('/status')]);
   S.profiles = profiles;
   S.status = status;
+  if (admin()) S.users = await api('/users');
   if (!S.cur && profiles[0]) S.cur = profiles[0].id;
   renderChrome();
   await show();
@@ -30,14 +37,14 @@ async function getData(id) {
 }
 
 function renderChrome() {
-  $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" class="pill ${S.tab === id ? 'on' : ''}" data-tab="${id}">${l}</button>`).join('');
+  $('#tabs').innerHTML = tabs().map(([id, l]) => `<button type="button" class="pill ${S.tab === id ? 'on' : ''}" data-tab="${id}">${l}</button>`).join('');
   const ls = S.status && S.status.lastSync;
   $('#synced').textContent = ls ? `Opdateret ${day(ls.at)} kl. ${new Date(ls.at).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}` : (S.status && !S.status.windsor ? 'Windsor-nøgle mangler' : 'Ikke hentet endnu');
   $('#pbar').innerHTML = `<span class="cap" style="margin-right:6px">Profil</span>` + S.profiles.map((p) => `
     <button type="button" class="pchip ${p.id === S.cur && S.tab !== 'overview' ? 'on' : ''}" data-profile="${esc(p.id)}">
       <span class="av" style="${p.kind === 'Brand' ? 'background:#000;color:#fff' : ''}">${esc(initials(p))}</span>
       <span><span>${esc(nameOf(p))}</span><small>${esc(p.kind)} · @${esc(p.username)}</small></span></button>`).join('') +
-    `<button type="button" class="add" id="addBtn">+ Tilføj profil</button>`;
+    (admin() ? `<button type="button" class="add" id="addBtn">+ Tilføj profil</button>` : '');
   $('#addPanel').innerHTML = S.adding ? `<section style="max-width:1320px;margin:0 auto;padding:24px 24px 0"><div class="panel">
     <h2>Tilføj en profil</h2>
     <p style="max-width:70ch">Nye profiler kobles på via Windsor. Personen logger selv ind med sin Instagram, så du aldrig ser deres kodeord. Gør det gerne sammen med dem på din computer.</p>
@@ -51,7 +58,9 @@ function renderChrome() {
 
 async function show() {
   const v = $('#view');
+  if (S.tab === 'users') return usersView(v);
   if (!S.profiles.length) {
+    if (!admin()) { v.innerHTML = `<div class="stack"><span class="cap">Velkommen${S.me.name ? ', ' + esc(S.me.name.split(' ')[0]) : ''}</span><h1>Din profil er på vej</h1></div><p class="notice">Limestudio er ved at koble din Instagram på. Du får besked, når dine tal kan ses her.</p>`; return; }
     v.innerHTML = `<div class="stack"><span class="cap">Platform</span><h1>Ingen profiler endnu</h1></div>
       <p class="notice">${S.status && !S.status.windsor ? 'Windsor-nøglen mangler. Tilføj <b>WINDSOR_API_KEY</b> i Cloudflare under Settings → Variables and Secrets.' : 'Tryk <b>Opdater nu</b> for at hente profilerne fra Windsor.'}</p>`;
     return;
@@ -86,7 +95,7 @@ function dashboard(v, d) {
   const list = filtered(d);
   v.innerHTML = `
   <section class="head"><div class="stack"><span class="cap">${esc(p.kind)} · Instagram</span><h1>${esc(nameOf(p))}</h1><span class="muted">@${esc(p.username)} · ${fmt(p.followers)} følgere · ${fmt(p.media_count)} opslag ·
-      <select id="kind" aria-label="Type" style="border:0;border-bottom:1px solid #ccc;background:none;font-size:14px">${['Creator', 'Brand'].map((k) => `<option ${p.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></span></div>
+      ${admin() ? `<select id="kind" aria-label="Type" style="border:0;border-bottom:1px solid #ccc;background:none;font-size:14px">${['Creator', 'Brand'].map((k) => `<option ${p.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select>` : ''}</span></div>
     <div class="row">${[7, 30, 90].map((n) => `<button type="button" class="pill ${S.range === n ? 'on' : ''}" data-range="${n}">${n} dage</button>`).join('')}
       <button type="button" class="btn lime" data-tab="share">Del med brand →</button></div></section>
   <section class="kpis">
@@ -124,12 +133,12 @@ function kit(v, d) {
   const top = [...(d.media || [])].sort((a, b) => (b.reach || 0) - (a.reach || 0)).slice(0, 3);
   const rates = p.rates && p.rates.length ? p.rates : [{ label: 'Story', price: '' }, { label: 'Opslag', price: '' }, { label: 'Reel', price: '' }, { label: 'Pakke', price: '' }];
   v.innerHTML = `<section class="head"><div class="stack"><span class="cap">Mediekit · live tal</span><h1>${esc(nameOf(p))}</h1><span class="muted" style="max-width:60ch;white-space:pre-line">${esc(unent(p.bio || ''))}</span></div>
-    <button type="button" class="btn lime" id="kitLink">Lav mediekit-link</button></section>
+    ${admin() ? '<button type="button" class="btn lime" id="kitLink">Lav mediekit-link</button>' : ''}</section>
   <section class="kpis"><div class="kpi"><span class="cap">Følgere</span><b>${fmt(p.followers)}</b><span>+${fmt(s.newf)} på 30 dage</span></div>
     <div class="kpi"><span class="cap">Rækkevidde 30 dage</span><b>${fmt(s.reach)}</b><span></span></div><div class="kpi"><span class="cap">Visninger 30 dage</span><b>${fmt(s.views)}</b><span></span></div></section>
   <section class="split"><div class="big stack" style="gap:12px"><h2>Publikum</h2>${audience(d.audience)}</div>
-    <div class="side stack" style="gap:12px"><h2>Priser</h2><div class="list" style="border-top:1px solid #000">${rates.map((r, i) => `<div><input aria-label="Ydelse" data-rl="${i}" value="${esc(r.label)}" style="border:0;width:45%;padding:4px 0"><input aria-label="Pris" data-rp="${i}" value="${esc(r.price)}" placeholder="Pris, fx 10.000 DKK" style="border:0;text-align:right;width:50%;padding:4px 0"></div>`).join('')}</div>
-      <div class="row"><button type="button" class="btn" id="saveRates">Gem priser</button><label class="row muted" style="font-size:13px"><input type="checkbox" id="kitRates" ${S.share.rates ? 'checked' : ''}> Vis priser i delt mediekit</label></div></div></section>
+    <div class="side stack" style="gap:12px"><h2>Priser</h2>${!admin() ? `<div class="list" style="border-top:1px solid #000">${(p.rates || []).filter((r) => r.label).map((r) => `<div><span>${esc(r.label)}</span><span>${esc(r.price)}</span></div>`).join('') || '<p class="empty">Ingen priser endnu.</p>'}</div></div></section>` : `<div class="list" style="border-top:1px solid #000">${rates.map((r, i) => `<div><input aria-label="Ydelse" data-rl="${i}" value="${esc(r.label)}" style="border:0;width:45%;padding:4px 0"><input aria-label="Pris" data-rp="${i}" value="${esc(r.price)}" placeholder="Pris, fx 10.000 DKK" style="border:0;text-align:right;width:50%;padding:4px 0"></div>`).join('')}</div>
+      <div class="row"><button type="button" class="btn" id="saveRates">Gem priser</button><label class="row muted" style="font-size:13px"><input type="checkbox" id="kitRates" ${S.share.rates ? 'checked' : ''}> Vis priser i delt mediekit</label></div></div></section>`}
   <section class="stack" style="gap:12px"><h2>Udvalgt indhold <span class="muted" style="font-size:14px">· de 3 med størst rækkevidde</span></h2>${grid(top.map((m) => ({ ...m, kind: 'media', when: m.ts || m.date })))}</section>`;
 }
 
@@ -162,13 +171,42 @@ async function shareView(v, d) {
   </div><p class="muted" style="font-size:13px">Brands skal ikke logge ind. De ser kun det, du har valgt, og tallene opdateres automatisk.</p></aside></div>`;
 }
 
+/* ---------------- brugere (kun admin) ---------------- */
+const SECTION_LABEL = { dashboard: 'Dashboard', profile: 'Profil', kit: 'Mediekit' };
+function scopeBoxes(prefix, u) {
+  return `<div class="stack" style="gap:6px"><span class="cap">Profiler de må se</span>${S.profiles.map((p) => `<label class="row" style="font-size:14px"><input type="checkbox" data-${prefix}p="${esc(p.id)}" ${u && u.profiles.includes(p.id) ? 'checked' : ''}> ${esc(nameOf(p))} <span class="muted">@${esc(p.username)}</span></label>`).join('') || '<p class="muted">Ingen profiler endnu.</p>'}</div>
+  <div class="stack" style="gap:6px"><span class="cap">Dele de må se</span>${Object.entries(SECTION_LABEL).map(([k, l]) => `<label class="row" style="font-size:14px"><input type="checkbox" data-${prefix}s="${k}" ${(u ? u.sections : ['dashboard', 'profile']).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>`;
+}
+const picked = (root, prefix) => ({ profiles: [...root.querySelectorAll(`[data-${prefix}p]:checked`)].map((x) => x.getAttribute(`data-${prefix}p`)),
+  sections: [...root.querySelectorAll(`[data-${prefix}s]:checked`)].map((x) => x.getAttribute(`data-${prefix}s`)) });
+function usersView(v) {
+  const users = S.users || [];
+  v.innerHTML = `<div class="stack"><span class="cap">Adgang</span><h1>Brugere</h1><p class="muted" style="max-width:70ch">Brugere kan kun <b style="font-weight:500">se</b> de profiler og dele, du krydser af. De kan ikke dele med brands, hente data, ændre noget eller se andre profiler.</p></div>
+  <div class="split"><section class="big stack" style="gap:16px">
+    ${users.length ? users.map((u) => `<div class="panel stack" style="gap:14px" data-user="${esc(u.id)}">
+      <div class="row" style="justify-content:space-between"><span><span style="font-size:18px">${esc(u.name || u.email)}</span><br><small class="muted">${esc(u.email)}</small></span>
+        <span class="tag">${!u.active ? 'Deaktiveret' : u.invitePending ? 'Afventer kode' : u.last_login ? 'Sidst logget ind ' + day(u.last_login) : 'Aktiv'}</span></div>
+      <div class="row" style="gap:40px;align-items:flex-start">${scopeBoxes('e', u)}</div>
+      <div class="row"><button type="button" class="btn" data-usave="${esc(u.id)}">Gem adgang</button><button type="button" class="btn" data-uinvite="${esc(u.id)}">${u.hasPassword ? 'Nyt kode-link' : 'Nyt invitationslink'}</button>
+        <button type="button" class="btn" data-uactive="${esc(u.id)}" data-on="${u.active ? 0 : 1}">${u.active ? 'Deaktivér' : 'Aktivér'}</button><button type="button" data-udel="${esc(u.id)}" style="text-decoration:underline;font-size:12px;letter-spacing:.06em;text-transform:uppercase">Slet</button></div>
+      ${S.inviteFor === u.id ? `<div class="notice row" style="justify-content:space-between"><span style="word-break:break-all">${esc(S.invite)}</span><button type="button" class="btn" data-copy="${esc(S.invite)}">Kopiér</button></div>` : ''}
+    </div>`).join('') : '<p class="empty">Ingen brugere endnu.</p>'}
+  </section>
+  <aside class="side stack" style="gap:14px" id="newUser"><h2>Ny bruger</h2>
+    <div class="field"><label for="uemail">Mail</label><input id="uemail" type="email"></div>
+    <div class="field"><label for="uname">Navn</label><input id="uname"></div>
+    ${scopeBoxes('n', null)}
+    <button type="button" class="btn lime" id="createUser" style="align-self:flex-start">Opret og lav invitationslink</button>
+    <p class="muted" style="font-size:13px">Send linket til personen. De vælger selv deres adgangskode – du ser den aldrig. Linket virker i 14 dage.</p></aside></div>`;
+}
+
 /* ---------------- hændelser ---------------- */
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
   if (!t) return;
   const ds = t.dataset;
   if (ds.tab) { S.tab = ds.tab; renderChrome(); return show(); }
-  if (ds.profile || ds.open) { S.cur = ds.profile || ds.open; if (S.tab === 'overview') S.tab = 'dashboard'; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
+  if (ds.profile || ds.open) { S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
   if (ds.range) { S.range = Number(ds.range); return show(); }
   if (ds.filter) { S.filter = ds.filter; return show(); }
   if (ds.sort) { S.sort = ds.sort; return show(); }
@@ -176,6 +214,16 @@ document.addEventListener('click', async (e) => {
   if (ds.level) { S.share.brand = $('#brand').value; S.share.level = ds.level; return show(); }
   if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); toast('Link kopieret'); } catch { prompt('Kopiér linket:', ds.copy); } return; }
   if (ds.del) { if (!confirm('Luk adgangen til dette link? Brandet kan derefter ikke længere åbne det.')) return; await api('/shares/' + ds.del, { method: 'DELETE' }); toast('Adgang lukket'); return show(); }
+  if (t.id === 'createUser') {
+    const box = $('#newUser'), sc = picked(box, 'n');
+    try { const r = await api('/users', { method: 'POST', body: { email: $('#uemail').value, name: $('#uname').value, ...sc } });
+      S.users = await api('/users'); S.inviteFor = S.users.find((u) => u.email === $('#uemail').value.trim().toLowerCase())?.id; S.invite = r.invite; toast('Bruger oprettet'); return show(); }
+    catch (err) { return toast(err.message); }
+  }
+  if (ds.usave) { const sc = picked(t.closest('[data-user]'), 'e'); await api('/users/' + ds.usave, { method: 'PATCH', body: sc }); S.users = await api('/users'); toast('Adgang gemt'); return show(); }
+  if (ds.uinvite) { const r = await api('/users/' + ds.uinvite + '/invite', { method: 'POST' }); S.users = await api('/users'); S.inviteFor = ds.uinvite; S.invite = r.invite; toast('Nyt link lavet'); return show(); }
+  if (ds.uactive) { await api('/users/' + ds.uactive, { method: 'PATCH', body: { active: ds.on === '1' } }); S.users = await api('/users'); toast('Gemt'); return show(); }
+  if (ds.udel) { if (!confirm('Slet brugeren? De kan derefter ikke logge ind.')) return; await api('/users/' + ds.udel, { method: 'DELETE' }); S.users = await api('/users'); toast('Bruger slettet'); return show(); }
   if (t.id === 'addBtn') { S.adding = true; return renderChrome(); }
   if (t.id === 'closeAdd') { S.adding = false; return renderChrome(); }
   if (t.id === 'syncBtn') {

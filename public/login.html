@@ -11,9 +11,10 @@
 <header class="top"><span class="brandmark">Limestudio · Portal</span></header>
 <main style="max-width:440px;padding-top:12vh">
   <div class="stack">
-    <span class="cap">Kun for Limestudio</span>
+    <span class="cap">Limestudio Portal</span>
     <h1>Log ind</h1>
   </div>
+  <p id="klar" class="notice" hidden>Din adgangskode er gemt. Log ind med din mail og den nye kode.</p>
   <p id="fejl" class="notice" hidden>Forkert mail eller adgangskode. Prøv igen.</p>
   <form method="POST" action="/login" style="display:flex;flex-direction:column;gap:22px">
     <div class="field"><label for="email">Mail</label><input id="email" name="email" type="email" autocomplete="username" required></div>
@@ -21,6 +22,7 @@
     <button class="btn lime" type="submit" style="align-self:flex-start">Log ind →</button>
   </form>
 </main>
-<script>if (location.search.includes('fejl')) document.getElementById('fejl').hidden = false;</script>
+<script>if (location.search.includes('fejl')) document.getElementById('fejl').hidden = false;
+if (location.search.includes('klar')) document.getElementById('klar').hidden = false;</script>
 </body>
 </html>
