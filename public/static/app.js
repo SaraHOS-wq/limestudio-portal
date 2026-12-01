@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['plan', 'Samarbejder'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 const api = async (path, opts = {}) => {
@@ -68,7 +68,7 @@ async function show() {
   if (S.tab === 'overview') return overview(v);
   v.innerHTML = '<p class="muted">Henter …</p>';
   const d = await getData(S.cur);
-  ({ dashboard, profile: profileView, kit, share: shareView })[S.tab](v, d);
+  ({ dashboard, profile: profileView, plan: planView, kit, share: shareView })[S.tab](v, d);
 }
 
 function overview(v) {
@@ -128,6 +128,64 @@ function profileView(v, d) {
   <p class="muted" style="font-size:13px">Hold musen over et opslag for at se performance. Klik åbner opslaget på Instagram. Portalen viser opslag fra de seneste 90 dage.</p></div>`;
 }
 
+/* ---------------- samarbejder: hvad skal laves, måned for måned ---------------- */
+const MDA = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
+const ymOf = (iso) => iso.slice(0, 7);
+const monthName = (ym) => { const [y, m] = ym.split('-').map(Number); return `${MDA[m - 1][0].toUpperCase() + MDA[m - 1].slice(1)} ${y}`; };
+const dShort = (iso) => { const [, m, d] = iso.split('-').map(Number); return `${d}. ${MDA[m - 1].slice(0, 3)}`; };
+const span = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))}.–${dShort(b)}` : `${dShort(a)} – ${dShort(b)}`);
+const taskKind = (t) => (/karrusel/i.test(t) ? 'Karrusel' : /story/i.test(t) ? 'Stories' : 'Opgave');
+function planView(v, d) {
+  const plan = d.plan, p = d.profile, done = new Set(d.done || []);
+  if (!plan) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
+  const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
+  // Saml alt pr. måned: opgaver (inkl. datoer fra kontrakten) og rejser
+  const rows = {};
+  const at = (ym) => (rows[ym] = rows[ym] || { ym, items: [], trips: [], brands: new Set(), themes: [] });
+  for (const c of plan.collabs || []) {
+    for (const m of c.months) { const r = at(m.month); r.brands.add(c.brand); r.themes.push({ brand: c.brand, theme: m.theme, desc: m.desc });
+      m.tasks.forEach((t, i) => r.items.push({ key: `${m.month}-${i}`, text: t, kind: taskKind(t), brand: c.brand })); }
+    for (const ms of [...(c.milestones || [])].reverse()) { const r = at(ymOf(ms.date)); r.items.unshift({ key: 'ms-' + ms.date, text: ms.text, kind: dShort(ms.date), brand: c.brand, date: ms.date }); }
+  }
+  for (const t of plan.trips || []) at(ymOf(t.from)).trips.push(t);
+  const months = Object.keys(rows).sort().map((k) => rows[k]);
+  const all = months.flatMap((r) => r.items), nDone = all.filter((x) => done.has(x.key)).length;
+  const open = (r) => r.items.some((x) => !done.has(x.key));
+  const now = months.find((r) => r.items.length && open(r) && r.ym >= nowYm) || months.find((r) => r.items.length && r.ym >= nowYm);
+  const late = months.filter((r) => r.ym < nowYm && r.items.length && open(r));
+  const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+  const daysTo = (iso) => Math.round((new Date(iso) - new Date(today)) / 864e5);
+  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>`;
+  const tripLine = (t) => `<div class="trip ${t.to < today ? 'past' : ''}"><span><b>${esc(t.place)}</b>${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
+  const first = S.me && S.me.role !== 'admin' && S.me.name ? esc(S.me.name.split(' ')[0]) : null;
+  const c0 = (plan.collabs || [])[0];
+  let h = `<div class="plan">
+  <div class="stack" style="gap:6px"><span class="cap">Samarbejder</span><h1>${first ? 'Hej ' + first : esc(nameOf(p))}</h1>
+    <p class="muted">Her er det, du skal lave. Sæt flueben, når noget er postet.</p></div>`;
+  if (late.length) h += late.map((r) => `<section class="card warn"><div class="row" style="justify-content:space-between"><h2>Mangler fra ${monthName(r.ym).toLowerCase()}</h2></div>${r.items.filter((x) => !done.has(x.key)).map(check).join('')}</section>`).join('');
+  if (now) {
+    const dl = lastDay(now.ym), left = daysTo(dl);
+    h += `<section class="card now"><div class="nowhead"><div class="stack" style="gap:4px"><span class="cap">Det skal du lave nu · ${[...now.brands].map(esc).join(', ')}</span><h2>${monthName(now.ym)}</h2></div>
+      <div class="due"><b>${left >= 0 ? left : 0}</b><span>dage til<br>${dShort(dl)}</span></div></div>
+      ${now.themes.map((t) => `<p class="theme"><b>Tema:</b> ${esc(t.theme)}. <span class="muted">${esc(t.desc)}</span></p>`).join('')}
+      <div class="list2">${now.items.map(check).join('')}</div>
+      ${now.trips.filter((t) => t.to >= today).map((t) => `<p class="hint">Du er i <b>${esc(t.place)}</b> ${span(t.from, t.to)} – oplagt til indhold.</p>`).join('')}
+    </section>`;
+  }
+  if (c0) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Før du poster</h2><button type="button" class="btn" data-copy="${esc(c0.disclosure)}">Kopiér “${esc(c0.disclosure)}”</button></div>
+    <ul class="musts"><li>Start teksten med <b>“${esc(c0.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c0.tag)}</b> og slå <b>betalt partnerskab</b> til.</li><li>Karruseller: Kari Traa kan nå at se dem, før de postes (2 hverdage). Stories skal ikke godkendes.</li></ul>
+    <details><summary>Alle aftaler med ${esc(c0.brand)}</summary><ol class="rules">${c0.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details></section>`;
+  h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Hele planen</h2><span class="muted" style="font-size:14px">${nDone} af ${all.length} lavet</span></div>
+    <div class="bar"><span style="width:${all.length ? Math.round((nDone / all.length) * 100) : 0}%"></span></div>
+    <div class="months">${months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, isNow = now && r.ym === now.ym, complete = r.items.length && n === r.items.length;
+      return `<details class="mon ${r.ym < nowYm ? 'past' : ''}" ><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${r.themes.map((t) => esc(t.theme)).join(' · ') || r.trips.map((t) => esc(t.place)).join(' · ')}</span>
+        <span class="mstat">${r.items.length ? (complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`) : ''}${r.trips.length ? ' <span class="tag">Rejse</span>' : ''}</span></summary>
+        <div class="mbody">${r.themes.map((t) => `<p class="muted" style="font-size:14px">${esc(t.desc)}</p>`).join('')}${r.items.map(check).join('')}${r.trips.map(tripLine).join('')}</div></details>`; }).join('')}</div></section>`;
+  h += `<section class="stack" style="gap:6px"><h2>Rejser</h2><div>${(plan.trips || []).map(tripLine).join('')}</div></section>
+  <p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
+  v.innerHTML = h;
+}
+
 function kit(v, d) {
   const p = d.profile, s = sums(d.daily, 30);
   const top = [...(d.media || [])].sort((a, b) => (b.reach || 0) - (a.reach || 0)).slice(0, 3);
@@ -172,7 +230,7 @@ async function shareView(v, d) {
 }
 
 /* ---------------- brugere (kun admin) ---------------- */
-const SECTION_LABEL = { dashboard: 'Dashboard', profile: 'Profil', kit: 'Mediekit' };
+const SECTION_LABEL = { dashboard: 'Dashboard', profile: 'Profil', plan: 'Samarbejder', kit: 'Mediekit' };
 function scopeBoxes(prefix, u) {
   return `<div class="stack" style="gap:6px"><span class="cap">Profiler de må se</span>${S.profiles.map((p) => `<label class="row" style="font-size:14px"><input type="checkbox" data-${prefix}p="${esc(p.id)}" ${u && u.profiles.includes(p.id) ? 'checked' : ''}> ${esc(nameOf(p))} <span class="muted">@${esc(p.username)}</span></label>`).join('') || '<p class="muted">Ingen profiler endnu.</p>'}</div>
   <div class="stack" style="gap:6px"><span class="cap">Dele de må se</span>${Object.entries(SECTION_LABEL).map(([k, l]) => `<label class="row" style="font-size:14px"><input type="checkbox" data-${prefix}s="${k}" ${(u ? u.sections : ['dashboard', 'profile']).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>`;
@@ -247,6 +305,14 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.dataset.done) {
+    const key = el.dataset.done, on = el.checked;
+    el.closest('.chk').classList.toggle('done', on);
+    api('/plan/' + encodeURIComponent(S.cur) + '/done', { method: 'POST', body: { key, done: on } })
+      .then((r) => { S.data[S.cur].done = r.done; toast(on ? 'Sat flueben' : 'Flueben fjernet'); })
+      .catch(() => { el.checked = !on; toast('Kunne ikke gemme – prøv igen'); });
+    return;
+  }
   if (el.dataset.mid) { el.checked ? S.share.media.add(el.dataset.mid) : S.share.media.delete(el.dataset.mid); const c = el.closest('.stack').querySelector('.cap'); if (c) c.textContent = `Vælg kampagnens opslag og stories (${S.share.media.size} valgt)`; }
   if (el.id === 'showRates' || el.id === 'kitRates') S.share.rates = el.checked;
   if (el.id === 'exp') S.share.expires = Number(el.value);

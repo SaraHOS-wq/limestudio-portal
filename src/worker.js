@@ -3,6 +3,7 @@
 // serverer admin-portalen (kun med login) samt offentlige brand-links (/b/<token>).
 import { DurableObject } from 'cloudflare:workers';
 import FILES from './files.generated.js';
+import PLANS from './plans.js';
 
 const serve = (file) => {
   const f = FILES[file];
@@ -55,6 +56,13 @@ export class Store extends DurableObject {
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
   setMeta(key, value) { this.q('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', key, JSON.stringify(value)); }
+  // Afkrydsning af opgaver i en samarbejdsplan
+  setDone(profile, key, done) {
+    const list = new Set(this.getMeta('done:' + profile) || []);
+    if (done) list.add(key); else list.delete(key);
+    this.setMeta('done:' + profile, [...list]);
+    return [...list];
+  }
   getMeta(key) { const r = this.q('SELECT value FROM meta WHERE key = ?', key)[0]; return r ? JSON.parse(r.value) : null; }
 
   upsertProfile(p) {
@@ -355,11 +363,20 @@ async function publicShare(env, token) {
 /* ------------------------------------------------------------------ */
 /* Admin-API                                                           */
 /* ------------------------------------------------------------------ */
+async function planDone(b, db, id) {
+  const key = String(b.key || '');
+  if (!PLANS[id] || !/^[a-z0-9-]{3,40}$/.test(key)) return json({ error: 'Ugyldig' }, 400);
+  return json({ done: await db.setDone(id, key, !!b.done) });
+}
+
 async function viewerApi(request, env, url, user) {
   const db = store(env);
   const path = url.pathname.replace(/^\/api/, '');
-  if (request.method !== 'GET') return json({ error: 'Ikke tilladt' }, 403);
   const allowed = new Set(user.profiles);
+  // Eneste ting en bruger må ændre: krydse egne opgaver af i "Samarbejder"
+  const dm = path.match(/^\/plan\/([^/]+)\/done$/);
+  if (dm && request.method === 'POST' && allowed.has(decodeURIComponent(dm[1])) && user.sections.includes('plan')) return planDone(await request.json().catch(() => ({})), db, decodeURIComponent(dm[1]));
+  if (request.method !== 'GET') return json({ error: 'Ikke tilladt' }, 403);
   if (path === '/me') return json({ role: 'viewer', name: user.name, email: user.email, sections: user.sections, profiles: user.profiles });
   if (path === '/status') return json({ windsor: true, lastSync: await db.getMeta('lastSync') });
   if (path === '/profiles') return json((await db.listProfiles()).filter((p) => allowed.has(p.id)).map((p) => ({ ...p, shares: 0 })));
@@ -368,6 +385,7 @@ async function viewerApi(request, env, url, user) {
     const id = decodeURIComponent(m[1]);
     if (!allowed.has(id)) return json({ error: 'Ikke tilladt' }, 403);
     const d = await db.profileData(id);
+    if (d && user.sections.includes('plan')) { d.plan = PLANS[id] || null; d.done = (await db.getMeta('done:' + id)) || []; }
     return d ? json(d) : json({ error: 'Ikke fundet' }, 404);
   }
   return json({ error: 'Ikke tilladt' }, 403);
@@ -379,9 +397,10 @@ async function adminApi(request, env, url) {
   const method = request.method;
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
-  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'dashboard', 'profile', 'kit', 'share', 'users'] });
+  if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
+  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
-  const SECTIONS = ['dashboard', 'profile', 'kit'];
+  const SECTIONS = ['dashboard', 'profile', 'plan', 'kit'];
   const cleanUser = (b) => ({ profiles: Array.isArray(b.profiles) ? b.profiles.map(String) : undefined,
     sections: Array.isArray(b.sections) ? b.sections.filter((s) => SECTIONS.includes(s)) : undefined });
   if (path === '/users' && method === 'GET') return json(await db.listUsers());
@@ -422,7 +441,7 @@ async function adminApi(request, env, url) {
   }
   if (path === '/profiles' && method === 'GET') return json(await db.listProfiles());
   if ((m = path.match(/^\/profiles\/([^/]+)$/))) {
-    if (method === 'GET') { const d = await db.profileData(decodeURIComponent(m[1])); return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
+    if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = PLANS[id] || null; d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
     if (method === 'PATCH') { await db.updateProfile(decodeURIComponent(m[1]), body); return json({ ok: true }); }
   }
   if (path === '/shares' && method === 'GET') return json(await db.listShares(url.searchParams.get('profile')));
