@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['plan', 'Samarbejder'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 const api = async (path, opts = {}) => {
@@ -21,7 +21,7 @@ const initials = (p) => { const w = nameOf(p).split(/\s+/).filter((x) => x.lengt
 async function load() {
   if (!S.me) {
     S.me = await api('/me');
-    if (!admin()) { S.tab = S.me.sections[0] || 'dashboard'; document.body.classList.add('viewer'); $('#syncBtn').remove(); }
+    if (!admin()) { S.tab = (tabs()[0] || ['dashboard'])[0]; document.body.classList.add('viewer'); $('#syncBtn').remove(); }
   }
   const [profiles, status] = await Promise.all([api('/profiles'), api('/status')]);
   S.profiles = profiles;
@@ -134,55 +134,72 @@ const ymOf = (iso) => iso.slice(0, 7);
 const monthName = (ym) => { const [y, m] = ym.split('-').map(Number); return `${MDA[m - 1][0].toUpperCase() + MDA[m - 1].slice(1)} ${y}`; };
 const dShort = (iso) => { const [, m, d] = iso.split('-').map(Number); return `${d}. ${MDA[m - 1].slice(0, 3)}`; };
 const span = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))}.–${dShort(b)}` : `${dShort(a)} – ${dShort(b)}`);
-const taskKind = (t) => (/karrusel/i.test(t) ? 'Karrusel' : /story/i.test(t) ? 'Stories' : 'Opgave');
+const taskKind = (t) => (/karrusel/i.test(t) ? 'Karrusel' : /stor(y|ies)/i.test(t) ? 'Stories' : 'Opgave');
 function planView(v, d) {
   const plan = d.plan, p = d.profile, done = new Set(d.done || []);
-  if (!plan) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
+  if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
   const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
-  // Saml alt pr. måned: opgaver (inkl. datoer fra kontrakten) og rejser
-  const rows = {};
-  const at = (ym) => (rows[ym] = rows[ym] || { ym, items: [], trips: [], brands: new Set(), themes: [] });
-  for (const c of plan.collabs || []) {
-    for (const m of c.months) { const r = at(m.month); r.brands.add(c.brand); r.themes.push({ brand: c.brand, theme: m.theme, desc: m.desc });
-      m.tasks.forEach((t, i) => r.items.push({ key: `${m.month}-${i}`, text: t, kind: taskKind(t), brand: c.brand })); }
-    for (const ms of [...(c.milestones || [])].reverse()) { const r = at(ymOf(ms.date)); r.items.unshift({ key: 'ms-' + ms.date, text: ms.text, kind: dShort(ms.date), brand: c.brand, date: ms.date }); }
-  }
-  for (const t of plan.trips || []) at(ymOf(t.from)).trips.push(t);
-  const months = Object.keys(rows).sort().map((k) => rows[k]);
-  const all = months.flatMap((r) => r.items), nDone = all.filter((x) => done.has(x.key)).length;
-  const open = (r) => r.items.some((x) => !done.has(x.key));
-  const now = months.find((r) => r.items.length && open(r) && r.ym >= nowYm) || months.find((r) => r.items.length && r.ym >= nowYm);
-  const late = months.filter((r) => r.ym < nowYm && r.items.length && open(r));
-  const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
-  const daysTo = (iso) => Math.round((new Date(iso) - new Date(today)) / 864e5);
-  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>`;
-  const tripLine = (t) => `<div class="trip ${t.to < today ? 'past' : ''}"><span><b>${esc(t.place)}</b>${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
   const first = S.me && S.me.role !== 'admin' && S.me.name ? esc(S.me.name.split(' ')[0]) : null;
-  const c0 = (plan.collabs || [])[0];
-  let h = `<div class="plan">
-  <div class="stack" style="gap:6px"><span class="cap">Samarbejder</span><h1>${first ? 'Hej ' + first : esc(nameOf(p))}</h1>
-    <p class="muted">Her er det, du skal lave. Sæt flueben, når noget er postet.</p></div>`;
-  if (late.length) h += late.map((r) => `<section class="card warn"><div class="row" style="justify-content:space-between"><h2>Mangler fra ${monthName(r.ym).toLowerCase()}</h2></div>${r.items.filter((x) => !done.has(x.key)).map(check).join('')}</section>`).join('');
-  if (now) {
-    const dl = lastDay(now.ym), left = daysTo(dl);
-    h += `<section class="card now"><div class="nowhead"><div class="stack" style="gap:4px"><span class="cap">Det skal du lave nu · ${[...now.brands].map(esc).join(', ')}</span><h2>${monthName(now.ym)}</h2></div>
-      <div class="due"><b>${left >= 0 ? left : 0}</b><span>dage til<br>${dShort(dl)}</span></div></div>
-      ${now.themes.map((t) => `<p class="theme"><b>Tema:</b> ${esc(t.theme)}. <span class="muted">${esc(t.desc)}</span></p>`).join('')}
-      <div class="list2">${now.items.map(check).join('')}</div>
-      ${now.trips.filter((t) => t.to >= today).map((t) => `<p class="hint">Du er i <b>${esc(t.place)}</b> ${span(t.from, t.to)} – oplagt til indhold.</p>`).join('')}
-    </section>`;
+  const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+  // Ens model for alle samarbejder: måneder med opgaver, deadline = sidste dag i måneden (eller samarbejdets slutdato)
+  const model = (c) => { const rows = {};
+    const at = (ym) => (rows[ym] = rows[ym] || { ym, items: [], theme: null });
+    for (const m of c.months) { const r = at(m.month); r.theme = m; m.tasks.forEach((t, i) => r.items.push({ key: `${m.month}-${i}`, text: t, kind: taskKind(t) })); }
+    for (const ms of [...(c.milestones || [])].reverse()) at(ymOf(ms.date)).items.unshift({ key: 'ms-' + ms.date, text: ms.text, kind: dShort(ms.date), date: ms.date });
+    const months = Object.keys(rows).sort().map((k) => ({ ...rows[k], due: [lastDay(k), c.to].sort()[0] }));
+    const all = months.flatMap((r) => r.items), n = all.filter((x) => done.has(x.key)).length;
+    const open = (r) => r.items.some((x) => !done.has(x.key));
+    const late = months.filter((r) => r.due < today && open(r));
+    const next = months.find((r) => r.due >= today && open(r));
+    const nextItem = (late[0] || next) && (late[0] || next).items.find((x) => !done.has(x.key));
+    const status = today < c.from ? 'Kommende' : today > c.to ? 'Afsluttet' : 'I gang';
+    return { months, all, n, late, next, nextItem, nextDue: nextItem && (nextItem.date || (late[0] || next).due), status }; };
+  const cover = (c, cls) => (c.cover ? `<img class="${cls}" src="${esc(c.cover)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="${cls}"></div>`);
+  const tripLine = (t) => `<div class="trip ${t.to < today ? 'past' : ''}"><span><b>${esc(t.place)}</b>${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
+  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>`;
+  const bar = (n, t) => `<div class="bar"><span style="width:${t ? Math.round((n / t) * 100) : 0}%"></span></div>`;
+  const period = (c) => `${span(c.from, c.to)} ${c.to.slice(0, 4)}`;
+  const list = plan.collabs.map((c, i) => ({ c, i, m: model(c) })).sort((a, b) => a.c.from.localeCompare(b.c.from));
+  const ci = S.collab;
+
+  // ---- oversigt: alle samarbejder øverst, samme opbygning på hvert kort
+  if (ci == null || !plan.collabs[ci]) {
+    v.innerHTML = `<div class="plan wide"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2><span class="muted" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span></div>
+    <div class="ccards">${list.map(({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
+        <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></span>
+        <span class="muted" style="font-size:14px">${esc(c.title)}</span>
+        <dl class="facts"><dt>Periode</dt><dd>${period(c)}</dd><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd>
+          <dt>Næste</dt><dd>${m.nextItem ? `${esc(m.nextItem.text)} <span class="muted">· inden ${dShort(m.nextDue)}</span>` : m.all.length ? 'Alt er lavet' : 'Afventer aftale'}</dd></dl>
+        ${m.all.length ? `<span class="row" style="gap:10px;align-items:center"><span style="flex:1">${bar(m.n, m.all.length)}</span><span class="muted" style="font-size:12px">${m.n}/${m.all.length}</span></span>` : ''}
+      </span></button>`).join('')}</div>
+    ${(plan.trips || []).length ? `<section class="stack" style="gap:6px;max-width:760px"><h2>Rejser</h2><div>${plan.trips.map(tripLine).join('')}</div></section>` : ''}
+    <p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
+    return;
   }
-  if (c0) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Før du poster</h2><button type="button" class="btn" data-copy="${esc(c0.disclosure)}">Kopiér “${esc(c0.disclosure)}”</button></div>
-    <ul class="musts"><li>Start teksten med <b>“${esc(c0.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c0.tag)}</b> og slå <b>betalt partnerskab</b> til.</li><li>Karruseller: Kari Traa kan nå at se dem, før de postes (2 hverdage). Stories skal ikke godkendes.</li></ul>
-    <details><summary>Alle aftaler med ${esc(c0.brand)}</summary><ol class="rules">${c0.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details></section>`;
-  h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Hele planen</h2><span class="muted" style="font-size:14px">${nDone} af ${all.length} lavet</span></div>
-    <div class="bar"><span style="width:${all.length ? Math.round((nDone / all.length) * 100) : 0}%"></span></div>
-    <div class="months">${months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, isNow = now && r.ym === now.ym, complete = r.items.length && n === r.items.length;
-      return `<details class="mon ${r.ym < nowYm ? 'past' : ''}" ><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${r.themes.map((t) => esc(t.theme)).join(' · ') || r.trips.map((t) => esc(t.place)).join(' · ')}</span>
-        <span class="mstat">${r.items.length ? (complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`) : ''}${r.trips.length ? ' <span class="tag">Rejse</span>' : ''}</span></summary>
-        <div class="mbody">${r.themes.map((t) => `<p class="muted" style="font-size:14px">${esc(t.desc)}</p>`).join('')}${r.items.map(check).join('')}${r.trips.map(tripLine).join('')}</div></details>`; }).join('')}</div></section>`;
-  h += `<section class="stack" style="gap:6px"><h2>Rejser</h2><div>${(plan.trips || []).map(tripLine).join('')}</div></section>
-  <p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
+
+  // ---- ét samarbejde: samme fire afsnit hver gang
+  const c = plan.collabs[ci], m = model(c);
+  let h = `<div class="plan"><button type="button" class="back" data-collab="">← Alle samarbejder</button>
+  <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
+    <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>`;
+  // 1. Det skal du lave
+  h += m.late.map((r) => `<section class="card warn"><h2>Mangler fra ${monthName(r.ym).toLowerCase()}</h2>${r.items.filter((x) => !done.has(x.key)).map(check).join('')}</section>`).join('');
+  if (!m.all.length) h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Afventer aftale</h2><p class="muted">${esc(c.pending || 'Indholdet er ikke aftalt endnu.')}</p></section>`;
+  else if (m.next) { const left = Math.max(0, Math.round((new Date(m.next.due) - new Date(today)) / 864e5));
+    h += `<section class="card now"><div class="nowhead"><div class="stack" style="gap:4px"><span class="cap">1 · ${m.next.ym === nowYm ? 'Det skal du lave nu' : 'Det næste du skal lave'}</span><h2>${monthName(m.next.ym)}</h2></div><div class="due"><b>${left}</b><span>dage til<br>${dShort(m.next.due)}</span></div></div>
+      ${m.next.theme ? `<p class="theme"><b>Tema:</b> ${esc(m.next.theme.theme)}. <span class="muted">${esc(m.next.theme.desc)}</span></p>` : ''}<div class="list2">${m.next.items.map(check).join('')}</div></section>`; }
+  else h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Alt er lavet</h2><p class="muted">Godt gået – der er ikke flere opgaver i dette samarbejde.</p></section>`;
+  // 2. Husk
+  if (c.disclosure || c.rules.length) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">2 · Husk</span><h2>Før du poster</h2></span>${c.disclosure ? `<button type="button" class="btn" data-copy="${esc(c.disclosure)}">Kopiér “${esc(c.disclosure)}”</button>` : ''}</div>
+    ${c.disclosure ? `<ul class="musts"><li>Start teksten med <b>“${esc(c.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c.tag)}</b> og slå <b>betalt partnerskab</b> til.</li><li>Karruseller: ${esc(c.brand)} kan nå at se dem, før de postes (2 hverdage). Stories skal ikke godkendes.</li></ul>
+      <details><summary>Alle aftaler med ${esc(c.brand)}</summary><ol class="rules">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details>`
+    : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
+  // 3. Hele planen
+  if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">3 · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
+    <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = n === r.items.length;
+      return `<details class="mon ${r.due < today ? 'past' : ''}"><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${r.theme ? esc(r.theme.theme) : ''}</span><span class="mstat">${complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`}</span></summary>
+        <div class="mbody">${r.theme ? `<p class="muted" style="font-size:14px">${esc(r.theme.desc)}</p>` : ''}${r.items.map(check).join('')}</div></details>`; }).join('')}</div></section>`;
+  h += `<p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
   v.innerHTML = h;
 }
 
@@ -263,8 +280,9 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
   if (!t) return;
   const ds = t.dataset;
+  if (ds.collab !== undefined) { S.collab = ds.collab === '' ? null : Number(ds.collab); window.scrollTo(0, 0); return show(); }
   if (ds.tab) { S.tab = ds.tab; renderChrome(); return show(); }
-  if (ds.profile || ds.open) { S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
+  if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
   if (ds.range) { S.range = Number(ds.range); return show(); }
   if (ds.filter) { S.filter = ds.filter; return show(); }
   if (ds.sort) { S.sort = ds.sort; return show(); }

@@ -159,3 +159,28 @@ details summary::-webkit-details-marker{display:none}
 .trip{display:flex;flex-direction:column;gap:2px;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}
 .trip b{font-weight:500}.trip.past{opacity:.45}
 @media (max-width:640px){.card{padding:18px}.nowhead h2{font-size:28px}.due b{font-size:36px}.mon>summary{grid-template-columns:1fr auto;}.mtheme{grid-column:1/-1;grid-row:2;white-space:normal;font-size:14px}.mon>summary::after{grid-column:3;grid-row:1}}
+
+.ccards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.ccard{display:flex;flex-direction:column;text-align:left;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;transition:border-color .15s,transform .15s}
+.ccard:hover{border-color:#000;transform:translateY(-2px)}
+.ccover{width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--soft);display:block}
+.cbody{display:flex;flex-direction:column;gap:8px;padding:14px 16px 18px}
+.cname{font-size:19px;letter-spacing:-.01em}
+.back{align-self:flex-start;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mid);padding:6px 0}
+.back:hover{color:#000}
+.chero{border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.hcover{width:100%;aspect-ratio:21/9;object-fit:cover;background:var(--soft);display:block}
+.hbody{display:flex;flex-direction:column;gap:6px;padding:20px 24px 24px}
+.hbody h1{font-size:40px}
+
+.plan.wide{max-width:1100px}
+.plan.wide>p,.plan.wide>.stack{max-width:760px}
+.ccard{text-align:left}
+.facts{display:grid;grid-template-columns:64px 1fr;gap:6px 10px;font-size:13px;margin:4px 0 2px;padding-top:10px;border-top:1px solid var(--line)}
+.facts dt{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--mid);padding-top:2px}
+.facts dd{margin:0}
+.facts.row3{display:flex;flex-wrap:wrap;gap:12px 32px;margin-top:10px;padding-top:14px}
+.facts.row3 div{display:flex;flex-direction:column;gap:4px}
+.facts.row3 dd{font-size:15px}
+.hbody h1{margin:0}
+.cbody>.row{flex-wrap:nowrap}.cname{min-width:0}
