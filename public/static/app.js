@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['tilbud', 'Tilbud'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 const api = async (path, opts = {}) => {
@@ -58,7 +58,9 @@ function renderChrome() {
 
 async function show() {
   const v = $('#view');
+  v.dataset.view = S.tab;
   if (S.tab === 'users') return usersView(v);
+  if (S.tab === 'tilbud') return window.Tilbud(v, { api, toast });
   if (!S.profiles.length) {
     if (!admin()) { v.innerHTML = `<div class="stack"><span class="cap">Velkommen${S.me.name ? ', ' + esc(S.me.name.split(' ')[0]) : ''}</span><h1>Din profil er på vej</h1></div><p class="notice">Limestudio er ved at koble din Instagram på. Du får besked, når dine tal kan ses her.</p>`; return; }
     v.innerHTML = `<div class="stack"><span class="cap">Platform</span><h1>Ingen profiler endnu</h1></div>
@@ -282,7 +284,7 @@ document.addEventListener('click', async (e) => {
   const ds = t.dataset;
   if (ds.collab !== undefined) { S.collab = ds.collab === '' ? null : Number(ds.collab); window.scrollTo(0, 0); return show(); }
   if (ds.tab) { S.tab = ds.tab; renderChrome(); return show(); }
-  if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
+  if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users' || S.tab === 'tilbud') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
   if (ds.range) { S.range = Number(ds.range); return show(); }
   if (ds.filter) { S.filter = ds.filter; return show(); }
   if (ds.sort) { S.sort = ds.sort; return show(); }

@@ -184,3 +184,20 @@ details summary::-webkit-details-marker{display:none}
 .facts.row3 dd{font-size:15px}
 .hbody h1{margin:0}
 .cbody>.row{flex-wrap:nowrap}.cname{min-width:0}
+
+/* tilbud */
+.ostatus{display:inline-block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border:1px solid #e0e0e0}
+.ostatus.s-sendt{border-color:#000}.ostatus.s-accepteret{background:var(--lime);border-color:var(--lime)}.ostatus.s-afvist{color:var(--mid)}
+.oedit{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:980px){.oedit{grid-template-columns:1fr}}
+.oform fieldset{border:0;border-top:1px solid #000;margin:0 0 18px;padding:12px 0 0}
+.oform legend{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--mid);padding-right:8px}
+.olab{display:block;font-size:12px;color:var(--mid);margin:10px 0 4px}
+.oform input,.oform textarea,.oform select{width:100%;border:1px solid #e0e0e0;background:#fff;padding:9px 10px;font-size:15px}
+.oform textarea{resize:vertical;min-height:64px}
+.oform input:focus,.oform textarea:focus,.oform select:focus{outline:2px solid var(--lime);outline-offset:0;border-color:#000}
+.orow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.opk{border:1px solid #e0e0e0;padding:12px 14px 14px;margin:12px 0;background:var(--soft)}
+.olnk{color:var(--mid);font-size:13px;padding:6px 8px;min-height:36px}.olnk:hover{color:#000}
+.ochk{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:10px}.ochk input{width:auto}
+.opv{position:sticky;top:16px;background:#e9e9e5;padding:16px;max-height:calc(100vh - 32px);overflow:auto}

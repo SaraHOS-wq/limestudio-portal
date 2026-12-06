@@ -52,6 +52,8 @@ export class Store extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, profiles TEXT DEFAULT '[]', sections TEXT DEFAULT '["dashboard","profile"]',
       pass_hash TEXT, pass_salt TEXT, invite TEXT, invite_expires TEXT, active INTEGER DEFAULT 1, created TEXT, last_login TEXT)`);
+    // Tilbud: hele tilbuddet gemmes som JSON (kunde, pakker, noter). Kun admin kan se dem.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS offers (id TEXT PRIMARY KEY, data TEXT, created TEXT, updated TEXT)`);
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
@@ -189,6 +191,16 @@ export class Store extends DurableObject {
     return true;
   }
   touchLogin(id) { this.q('UPDATE users SET last_login = ? WHERE id = ?', new Date().toISOString(), id); }
+
+  // ---- tilbud
+  listOffers() { return this.q('SELECT id, data, updated FROM offers').map((r) => ({ ...JSON.parse(r.data || '{}'), id: r.id, updated: r.updated })); }
+  saveOffer(id, data) {
+    const now = new Date().toISOString();
+    this.q(`INSERT INTO offers (id, data, created, updated) VALUES (?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated = excluded.updated`, id, JSON.stringify(data), now, now);
+    return { ...data, id, updated: now };
+  }
+  deleteOffer(id) { this.q('DELETE FROM offers WHERE id = ?', id); }
 
   openShare(token) {
     const s = this.q('SELECT * FROM shares WHERE token = ?', token)[0];
@@ -391,6 +403,23 @@ async function viewerApi(request, env, url, user) {
   return json({ error: 'Ikke tilladt' }, 403);
 }
 
+// Tilbud: kun de kendte felter gemmes, og al tekst begrænses i længde
+const str = (v, n = 4000) => String(v ?? '').slice(0, n);
+const slugify = (s) => String(s || 'tilbud').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'tilbud';
+function cleanOffer(o) {
+  if (!o || typeof o !== 'object') return null;
+  const k = o.kunde || {}, n = o.noter || {};
+  return {
+    kunde: { firma: str(k.firma, 200), att: str(k.att, 200), adresse: str(k.adresse, 500), cvr: str(k.cvr, 40) },
+    dato: /^\d{4}-\d{2}-\d{2}$/.test(o.dato) ? o.dato : isoDay(0),
+    gyldighed: str(o.gyldighed, 200), emne: str(o.emne, 200), titel: str(o.titel, 300), intro: str(o.intro),
+    status: ['Kladde', 'Sendt', 'Accepteret', 'Afvist'].includes(o.status) ? o.status : 'Kladde',
+    pakker: (Array.isArray(o.pakker) ? o.pakker : []).slice(0, 8).map((p) => ({ navn: str(p.navn, 200), tid: str(p.tid, 300), pris: str(p.pris, 100),
+      kort: str(p.kort), punkter: Array.isArray(p.punkter) ? str(p.punkter.join('\n'), 8000) : str(p.punkter, 8000), bagefter: str(p.bagefter), fremhaev: !!p.fremhaev })),
+    noter: { priser: str(n.priser), opfolgning: str(n.opfolgning), naeste: str(n.naeste) },
+  };
+}
+
 async function adminApi(request, env, url) {
   const db = store(env);
   const path = url.pathname.replace(/^\/api/, '');
@@ -398,7 +427,25 @@ async function adminApi(request, env, url) {
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
-  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
+  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'dashboard', 'profile', 'plan', 'kit', 'share', 'tilbud', 'users'] });
+  // Tilbud (kun admin – brugere med læseadgang når aldrig hertil)
+  if (path === '/offers' && method === 'GET') return json(await db.listOffers());
+  if (path === '/offers' && method === 'POST') {
+    // Ét tilbud eller en liste (import). Et nyt tilbud får et id ud fra dato og firma.
+    const list = Array.isArray(body) ? body : [body];
+    const saved = [];
+    for (const o of list.slice(0, 200)) {
+      const d = cleanOffer(o);
+      if (!d) continue;
+      const id = /^[a-z0-9-]{3,80}$/.test(String(o.id || '')) ? String(o.id) : `${d.dato || isoDay(0)}-${slugify(d.kunde.firma)}-${randomToken(4)}`;
+      saved.push(await db.saveOffer(id, d));
+    }
+    return json(Array.isArray(body) ? saved : saved[0] || { error: 'Ugyldigt tilbud' }, saved.length ? 200 : 400);
+  }
+  if ((m = path.match(/^\/offers\/([a-z0-9-]{3,80})$/))) {
+    if (method === 'PATCH') { const d = cleanOffer(body); return d ? json(await db.saveOffer(m[1], d)) : json({ error: 'Ugyldigt tilbud' }, 400); }
+    if (method === 'DELETE') { await db.deleteOffer(m[1]); return json({ ok: true }); }
+  }
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
   const SECTIONS = ['dashboard', 'profile', 'plan', 'kit'];
   const cleanUser = (b) => ({ profiles: Array.isArray(b.profiles) ? b.profiles.map(String) : undefined,

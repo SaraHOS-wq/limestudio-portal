@@ -10,6 +10,7 @@ const files = {
   '/static/styles.css': ['public/static/styles.css', 'text/css; charset=utf-8'],
   '/static/common.js': ['public/static/common.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['public/static/app.js', 'text/javascript; charset=utf-8'],
+  '/static/tilbud.js': ['public/static/tilbud.js', 'text/javascript; charset=utf-8'],
   '/static/brand.js': ['public/static/brand.js', 'text/javascript; charset=utf-8'],
 };
 const out = Object.fromEntries(Object.entries(files).map(([k, [path, type]]) => [k, [readFileSync(path, 'utf8'), type]]));
