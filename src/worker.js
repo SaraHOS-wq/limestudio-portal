@@ -361,6 +361,59 @@ async function publicShare(env, token) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Kursustilmeldinger fra hjemmesiden (Netlify Forms)                  */
+/* ------------------------------------------------------------------ */
+// Tilmeldinger gemmes ikke i portalen: de hentes direkte fra Netlify, hver gang fanen åbnes.
+const MONTH_NO = { jan: 1, feb: 2, mar: 3, apr: 4, maj: 5, jun: 6, jul: 7, aug: 8, sep: 9, okt: 10, nov: 11, dec: 12 };
+// Kurser hvor datoen ikke står i formularens værdi (se Kursus.html på hjemmesiden)
+const KNOWN_DATES = { 'Dybdegående workshop · 2 dage': '3. dec & 7. jan', 'Sæt dit personlige præg · 2 dage': '10. feb & 3. mar' };
+
+// "Dagskursus · København · 8. dec · Venteliste" → { course, place, dateText, date, waitlist }
+function parseKursus(value, submittedAt) {
+  const raw = String(value || '').trim() || 'Ukendt kursus';
+  let parts = raw.split(/\s*·\s*/);
+  const waitlist = /^venteliste$/i.test(parts[parts.length - 1]);
+  if (waitlist) parts = parts.slice(0, -1);
+  const key = parts.join(' · ');
+  let dateText = KNOWN_DATES[key] || null;
+  if (!dateText && parts.length > 1 && /\d{1,2}\.\s*[a-zæøå]{3}/i.test(parts[parts.length - 1])) dateText = parts.pop();
+  else if (KNOWN_DATES[key]) parts = parts.filter((x) => !/^\d+ dage$/.test(x));
+  const course = parts[0], place = parts.slice(1).join(' · ') || null;
+  // Første og sidste dato i teksten. Året står sjældent med, så det gættes ud fra tilmeldingsdatoen:
+  // ligger måneden mere end 2 måneder før tilmeldingen, er det næste år.
+  const sub = new Date(submittedAt || Date.now()), ym = dateText && dateText.match(/\b(20\d\d)\b/);
+  const iso = (dd, mm) => { const mon = MONTH_NO[mm.toLowerCase()]; if (!mon) return null;
+    let year = ym ? Number(ym[1]) : sub.getUTCFullYear();
+    if (!ym && mon < sub.getUTCMonth() + 1 - 2) year += 1;
+    return `${year}-${String(mon).padStart(2, '0')}-${String(dd).padStart(2, '0')}`; };
+  const all = dateText ? [...dateText.matchAll(/(\d{1,2})\.\s*([a-zæøå]{3})/gi)].map((m) => iso(m[1], m[2])).filter(Boolean) : [];
+  const date = all[0] || null, end = all[all.length - 1] || null;
+  return { key, course, place, dateText, date, end, waitlist };
+}
+
+// Formularen "workshop-tilmelding" på limestudio.dk (ikke hemmelig). Kan overskrives med NETLIFY_FORM_ID.
+const NETLIFY_FORM_ID = '6ac9157e4698390008cfb358';
+
+async function netlifySignups(env) {
+  if (!env.NETLIFY_TOKEN) return { configured: false, signups: [] };
+  const formId = env.NETLIFY_FORM_ID || NETLIFY_FORM_ID;
+  const out = [];
+  for (let page = 1; page <= 20; page++) {
+    const r = await fetch(`https://api.netlify.com/api/v1/forms/${encodeURIComponent(formId)}/submissions?per_page=100&page=${page}`,
+      { headers: { authorization: `Bearer ${env.NETLIFY_TOKEN}`, 'user-agent': 'limestudio-portal' } });
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'Netlify afviste nøglen (NETLIFY_TOKEN)' : `Netlify svarede ${r.status}`);
+    const rows = await r.json();
+    for (const x of rows) {
+      const d = x.data || {};
+      out.push({ id: x.id, at: x.created_at, navn: String(d.navn || x.name || ''), email: String(d.email || x.email || ''), telefon: String(d.telefon || ''),
+        virksomhed: String(d.virksomhed || x.company || ''), besked: String(d.besked || ''), kursus: String(d.kursus || ''), ...parseKursus(d.kursus, x.created_at) });
+    }
+    if (rows.length < 100) break;
+  }
+  return { configured: true, signups: out };
+}
+
+/* ------------------------------------------------------------------ */
 /* Admin-API                                                           */
 /* ------------------------------------------------------------------ */
 async function planDone(b, db, id) {
@@ -398,7 +451,7 @@ async function adminApi(request, env, url) {
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
-  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
+  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'signups', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
   const SECTIONS = ['dashboard', 'profile', 'plan', 'kit'];
   const cleanUser = (b) => ({ profiles: Array.isArray(b.profiles) ? b.profiles.map(String) : undefined,
@@ -435,6 +488,10 @@ async function adminApi(request, env, url) {
     await db.setMeta('lastSync', { at: new Date().toISOString(), errors: [] });
     return json({ ok: true });
   }
+  // Kun admin: kursustilmeldinger (persondata) vises aldrig for andre brugere
+  if (path === '/signups' && method === 'GET') {
+    try { return json(await netlifySignups(env)); } catch (e) { return json({ error: e.message }, 502); }
+  }
   if (path === '/status') return json({ windsor: !!env.WINDSOR_API_KEY, lastSync: await db.getMeta('lastSync') });
   if (path === '/sync' && method === 'POST') {
     try { return json(await runSync(env)); } catch (e) { return json({ error: e.message }, 500); }
@@ -462,6 +519,8 @@ async function adminApi(request, env, url) {
 /* Router                                                              */
 /* ------------------------------------------------------------------ */
 const page = (_env, _request, file) => serve(file);
+
+export { parseKursus };
 
 export default {
   async fetch(request, env) {

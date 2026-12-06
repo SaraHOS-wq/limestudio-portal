@@ -26,3 +26,4 @@ crons = ["0 4 * * *", "0 16 * * *"]
 #   ADMIN_PASSWORD    – din adgangskode
 #   SESSION_SECRET    – tilfældig lang streng
 #   WINDSOR_API_KEY   – nøglen fra Windsor
+#   NETLIFY_TOKEN     – personlig adgangsnøgle fra Netlify (til kursustilmeldinger)

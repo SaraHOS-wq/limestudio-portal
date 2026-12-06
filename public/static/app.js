@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 const api = async (path, opts = {}) => {
@@ -59,6 +59,7 @@ function renderChrome() {
 async function show() {
   const v = $('#view');
   if (S.tab === 'users') return usersView(v);
+  if (S.tab === 'signups') return signupsView(v);
   if (!S.profiles.length) {
     if (!admin()) { v.innerHTML = `<div class="stack"><span class="cap">Velkommen${S.me.name ? ', ' + esc(S.me.name.split(' ')[0]) : ''}</span><h1>Din profil er på vej</h1></div><p class="notice">Limestudio er ved at koble din Instagram på. Du får besked, når dine tal kan ses her.</p>`; return; }
     v.innerHTML = `<div class="stack"><span class="cap">Platform</span><h1>Ingen profiler endnu</h1></div>
@@ -275,6 +276,54 @@ function usersView(v) {
     <p class="muted" style="font-size:13px">Send linket til personen. De vælger selv deres adgangskode – du ser den aldrig. Linket virker i 14 dage.</p></aside></div>`;
 }
 
+/* ---------------- kursustilmeldinger (kun admin) ---------------- */
+// Hentes fra hjemmesidens formular hos Netlify. Datoer uden årstal er gættet ud fra tilmeldingsdatoen.
+async function signupsView(v) {
+  if (!S.signups) {
+    v.innerHTML = '<p class="muted">Henter tilmeldinger fra hjemmesiden …</p>';
+    try { S.signups = await api('/signups'); } catch (err) { v.innerHTML = `<div class="stack"><span class="cap">Kurser</span><h1>Tilmeldinger</h1></div><p class="notice">Kunne ikke hente tilmeldingerne: ${esc(err.message)}</p><div class="row"><button type="button" class="btn" id="reloadSignups">Prøv igen</button></div>`; return; }
+  }
+  const head = `<div class="stack"><span class="cap">Kurser · fra limestudio.dk</span><h1>Tilmeldinger</h1></div>`;
+  if (!S.signups.configured) {
+    v.innerHTML = `${head}<div class="panel" style="max-width:760px"><h2>Forbind til hjemmesidens formular</h2>
+      <p>Tilmeldingerne ligger hos Netlify. Portalen skal have en nøgle for at kunne læse dem.</p>
+      <ol style="padding-left:20px;display:flex;flex-direction:column;gap:6px">
+        <li>Gå til Netlify → <b style="font-weight:500">User settings → Applications → Personal access tokens</b> og lav en ny nøgle, fx kaldet "Limestudio portal".</li>
+        <li>Gå til Cloudflare → Workers → <b style="font-weight:500">limestudio-portal → Settings → Variables and Secrets</b>.</li>
+        <li>Tilføj en <b style="font-weight:500">Secret</b> med navnet <b style="font-weight:500">NETLIFY_TOKEN</b> og nøglen som værdi.</li></ol>
+      <div class="row"><a class="btn lime" href="https://app.netlify.com/user/applications#personal-access-tokens" target="_blank" rel="noopener">Åbn Netlify</a><button type="button" class="btn" id="reloadSignups">Tjek igen</button></div></div>`;
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10), when = S.when || 'Kommende';
+  const groups = {};
+  for (const x of S.signups.signups) (groups[x.key] = groups[x.key] || { ...x, rows: [] }).rows.push(x);
+  const list = Object.values(groups);
+  list.forEach((g) => g.rows.sort((a, b) => String(a.at).localeCompare(String(b.at))));
+  const dated = list.filter((g) => g.date), undated = list.filter((g) => !g.date);
+  const upcoming = dated.filter((g) => g.end >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const past = dated.filter((g) => g.end < today).sort((a, b) => b.date.localeCompare(a.date));
+  const shown = when === 'Kommende' ? upcoming : when === 'Afholdt' ? past : [...upcoming, ...past];
+  const count = (rs) => { const w = rs.filter((r) => r.waitlist).length; return `${rs.length - w} tilmeldt${w ? ` · ${w} på venteliste` : ''}`; };
+  const stamp = (s) => `${day(s)} ${new Date(s).getFullYear()}`;
+  const table = (rs) => `<div class="tablewrap"><table style="min-width:860px"><thead><tr><th>Navn</th><th>Virksomhed</th><th>Mail</th><th>Telefon</th><th>Tilmeldt</th><th>Besked</th></tr></thead><tbody>
+    ${rs.map((r) => `<tr><td>${esc(r.navn)}${r.waitlist ? ' <span class="tag">venteliste</span>' : ''}</td><td>${esc(r.virksomhed)}</td>
+      <td><a href="mailto:${esc(r.email)}">${esc(r.email)}</a></td><td style="white-space:nowrap"><a href="tel:${esc(r.telefon.replace(/\s/g, ''))}">${esc(r.telefon)}</a></td>
+      <td class="muted" style="white-space:nowrap">${stamp(r.at)}</td><td class="muted" style="max-width:40ch;white-space:pre-line">${esc(r.besked)}</td></tr>`).join('')}</tbody></table></div>`;
+  const card = (g, sub) => { const mails = [...new Set(g.rows.filter((r) => !r.waitlist).map((r) => r.email).filter(Boolean))].join(', ');
+    return `<section class="stack" style="gap:10px"><div class="head" style="align-items:flex-end"><div class="stack" style="gap:4px"><span class="cap">${sub}</span>
+      <h2>${esc(g.course)}${g.place ? ' · ' + esc(g.place) : ''}</h2><span class="muted" style="font-size:14px">${count(g.rows)}</span></div>
+      ${mails ? `<button type="button" class="btn" data-copy="${esc(mails)}" data-copied="Mails kopieret">Kopiér mails</button>` : ''}</div>${table(g.rows)}</section>`; };
+  const dateLine = (g) => `${esc(g.dateText)} ${g.end.slice(0, 4)}${g.end < today ? ' · afholdt' : g.date <= today ? ' · i gang' : ''}`;
+  v.innerHTML = `<section class="head">${head}<div class="row">${['Kommende', 'Afholdt', 'Alle'].map((f) => `<button type="button" class="pill ${when === f ? 'on' : ''}" data-when="${f}">${f}</button>`).join('')}
+    <button type="button" class="btn" id="reloadSignups">Hent igen</button></div></section>
+  <section class="kpis"><div class="kpi"><span class="cap">Kommende hold</span><b>${upcoming.length}</b><span>${count(upcoming.flatMap((g) => g.rows))}</span></div>
+    <div class="kpi"><span class="cap">Forespørgsler uden dato</span><b>${undated.reduce((a, g) => a + g.rows.length, 0)}</b><span class="muted" style="color:var(--mid)">Næste dagskursus, privat workshop</span></div>
+    <div class="kpi"><span class="cap">Tilmeldinger i alt</span><b>${S.signups.signups.length}</b><span class="muted" style="color:var(--mid)">Siden formularen kom op</span></div></section>
+  ${shown.length ? shown.map((g) => card(g, dateLine(g))).join('') : `<p class="empty">${when === 'Afholdt' ? 'Ingen afholdte hold endnu.' : 'Ingen tilmeldinger til kommende hold.'}</p>`}
+  ${undated.length && when !== 'Afholdt' ? `<h2 style="margin-top:12px">Forespørgsler uden dato</h2>${undated.map((g) => card(g, 'Ingen fast dato')).join('')}` : ''}
+  <p class="muted" style="font-size:13px">Hentes direkte fra formularen på limestudio.dk og gemmes ikke i portalen. Spam, som Netlify har frasorteret, vises ikke. Årstallet er gættet ud fra, hvornår personen tilmeldte sig.</p>`;
+}
+
 /* ---------------- hændelser ---------------- */
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
@@ -288,7 +337,9 @@ document.addEventListener('click', async (e) => {
   if (ds.sort) { S.sort = ds.sort; return show(); }
   if (ds.gtab) { S.gtab = ds.gtab; return show(); }
   if (ds.level) { S.share.brand = $('#brand').value; S.share.level = ds.level; return show(); }
-  if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); toast('Link kopieret'); } catch { prompt('Kopiér linket:', ds.copy); } return; }
+  if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); toast(ds.copied || 'Link kopieret'); } catch { prompt('Kopiér:', ds.copy); } return; }
+  if (ds.when) { S.when = ds.when; return show(); }
+  if (t.id === 'reloadSignups') { S.signups = null; return show(); }
   if (ds.del) { if (!confirm('Luk adgangen til dette link? Brandet kan derefter ikke længere åbne det.')) return; await api('/shares/' + ds.del, { method: 'DELETE' }); toast('Adgang lukket'); return show(); }
   if (t.id === 'createUser') {
     const box = $('#newUser'), sc = picked(box, 'n');
