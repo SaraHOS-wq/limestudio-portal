@@ -444,6 +444,88 @@ async function viewerApi(request, env, url, user) {
   return json({ error: 'Ikke tilladt' }, 403);
 }
 
+/* ------------------------------------------------------------------ */
+/* Filer: kontrakter og content-uploads (Cloudflare R2, binding FILES)  */
+/* ------------------------------------------------------------------ */
+const MAX_UPLOAD = 100 * 1024 * 1024; // Workers tager imod op til 100 MB pr. request
+const safeName = (n) => String(n || 'fil').normalize('NFC').replace(/[^\p{L}\p{N}._ -]+/gu, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'fil';
+async function filesApi(request, env, url, session) {
+  const m = url.pathname.match(/^\/api\/files\/([^/]+)(\/.*)?$/);
+  const id = decodeURIComponent(m[1]), rest = m[2] || '/';
+  const isAdmin = session.role === 'admin';
+  if (!isAdmin && !(session.user.profiles.includes(id) && session.user.sections.includes('plan'))) return json({ error: 'Ikke tilladt' }, 403);
+  if (!PLANS[id]) return json({ error: 'Ukendt profil' }, 404);
+  if (!env.FILES) return json({ error: 'Fil-lageret er ikke sat op endnu' }, 503);
+  const db = store(env), method = request.method;
+  const taskOk = (k) => /^[a-z0-9-]{3,40}$/.test(k);
+  const stream = (obj, name, inline) => {
+    if (!obj) return new Response('Ikke fundet', { status: 404 });
+    const h = new Headers({ 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex' });
+    obj.writeHttpMetadata(h);
+    const ct = h.get('content-type') || '';
+    const show = inline && /^(application\/pdf|image\/(jpeg|png|webp|gif|heic)|video\/(mp4|quicktime|webm))$/.test(ct);
+    h.set('content-disposition', `${show ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`);
+    return new Response(obj.body, { headers: h });
+  };
+  let r;
+  // Kontrakter (lægges ind af Limestudio, kan kun læses)
+  if ((r = rest.match(/^\/doc\/([^/]+)$/)) && method === 'GET') {
+    const file = decodeURIComponent(r[1]);
+    const ok = (PLANS[id].collabs || []).some((c) => (c.docs || []).some((d) => d.file === file));
+    if (!ok) return json({ error: 'Ikke fundet' }, 404);
+    return stream(await env.FILES.get(`p/${id}/docs/${file}`), file, true);
+  }
+  // Liste over uploads + links pr. opgave
+  if (rest === '/uploads' && method === 'GET') {
+    const out = [];
+    let cursor;
+    do {
+      const l = await env.FILES.list({ prefix: `p/${id}/c/`, cursor, include: ['customMetadata', 'httpMetadata'] });
+      for (const o of l.objects) { const [, , , task, f] = o.key.split('/'); out.push({ task, f, name: (o.customMetadata && o.customMetadata.name) || f, size: o.size, at: o.uploaded, by: o.customMetadata && o.customMetadata.by }); }
+      cursor = l.truncated ? l.cursor : null;
+    } while (cursor);
+    return json({ files: out, links: (await db.getMeta('links:' + id)) || {} });
+  }
+  // Upload af én fil (rå body) til en opgave – opgaven krydses af
+  if ((r = rest.match(/^\/c\/([^/]+)$/)) && method === 'POST') {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const len = Number(request.headers.get('content-length') || 0);
+    if (!len) return json({ error: 'Tom fil' }, 400);
+    if (len > MAX_UPLOAD) return json({ error: 'Filen er for stor (max 100 MB). Del den som link i stedet.' }, 413);
+    const name = safeName(url.searchParams.get('name'));
+    const f = `${Date.now().toString(36)}-${randomToken(4)}-${name}`;
+    await env.FILES.put(`p/${id}/c/${task}/${f}`, request.body, { httpMetadata: { contentType: request.headers.get('content-type') || 'application/octet-stream' },
+      customMetadata: { name, by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) } });
+    const done = await db.setDone(id, task, true);
+    return json({ ok: true, f, done });
+  }
+  if ((r = rest.match(/^\/c\/([^/]+)\/([^/]+)$/))) {
+    const task = decodeURIComponent(r[1]), f = decodeURIComponent(r[2]);
+    if (!taskOk(task) || f.includes('/')) return json({ error: 'Ugyldig' }, 400);
+    const key = `p/${id}/c/${task}/${f}`;
+    if (method === 'GET') { const o = await env.FILES.get(key); return stream(o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
+    if (method === 'DELETE') { await env.FILES.delete(key); return json({ ok: true }); }
+  }
+  // Link til det færdige opslag (fx Instagram) – opgaven krydses af
+  if ((r = rest.match(/^\/link\/([^/]+)$/)) && (method === 'POST' || method === 'DELETE')) {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const links = (await db.getMeta('links:' + id)) || {};
+    if (method === 'DELETE') delete links[task];
+    else {
+      const b = await request.json().catch(() => ({}));
+      let u; try { u = new URL(String(b.url || '').trim()); } catch { return json({ error: 'Ugyldigt link' }, 400); }
+      if (!/^https?:$/.test(u.protocol)) return json({ error: 'Ugyldigt link' }, 400);
+      links[task] = u.toString().slice(0, 500);
+      await db.setDone(id, task, true);
+    }
+    await db.setMeta('links:' + id, links);
+    return json({ links, done: (await db.getMeta('done:' + id)) || [] });
+  }
+  return json({ error: 'Ukendt' }, 404);
+}
+
 async function adminApi(request, env, url) {
   const db = store(env);
   const path = url.pathname.replace(/^\/api/, '');
@@ -571,6 +653,7 @@ export default {
       if (p.startsWith('/api/')) return json({ error: 'Log ind' }, 401);
       return Response.redirect(`${url.origin}/login`, 302);
     }
+    if (p.startsWith('/api/files/')) return filesApi(request, env, url, session);
     if (p.startsWith('/api/')) return session.role === 'admin' ? adminApi(request, env, url) : viewerApi(request, env, url, session.user);
     // Hold brugeren logget ind: hver gang portalen åbnes, forlænges login med 90 dage
     const res = await page(env, request, '/index.html');

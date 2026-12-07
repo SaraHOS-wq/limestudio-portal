@@ -138,6 +138,10 @@ const span = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))}
 const taskKind = (t) => (/karrusel/i.test(t) ? 'Karrusel' : /stor(y|ies)/i.test(t) ? 'Stories' : 'Opgave');
 function planView(v, d) {
   const plan = d.plan, p = d.profile, done = new Set(d.done || []);
+  S.up = S.up || {};
+  if (plan && S.up[p.id] === undefined) { S.up[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/uploads').then((u) => { S.up[p.id] = u; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.up[p.id] = { files: [], links: {}, off: true }; }); }
+  const up = S.up[p.id] || { files: [], links: {} };
+  const fbase = '/api/files/' + encodeURIComponent(p.id);
   if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
   const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
   const first = S.me && S.me.role !== 'admin' && S.me.name ? esc(S.me.name.split(' ')[0]) : null;
@@ -159,7 +163,14 @@ function planView(v, d) {
     return { months, all, n, late, next, nextItem, nextDue: nextItem && (nextItem.date || (late[0] || next).due), status }; };
   const cover = (c, cls) => (c.cover ? `<img class="${cls}" src="${esc(c.cover)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="${cls}"></div>`);
   const tripLine = (t) => `<div class="trip ${t.to < today ? 'past' : ''}"><span><b>${esc(t.place)}</b>${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
-  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>`;
+  const kb = (n) => (n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  // Content til en opgave: upload filer eller indsæt link – opgaven krydses af automatisk
+  const content = (x) => { if (x.date || up.off) return '';
+    const fs = up.files.filter((f) => f.task === x.key), link = up.links[x.key];
+    return `<div class="upl">${fs.map((f) => `<span class="ufile"><a href="${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${kb(f.size)}</span><button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button></span>`).join('')}
+      ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a><button type="button" class="ux" data-ldel="${esc(x.key)}" aria-label="Fjern link">×</button></span>` : ''}
+      <span class="uacts"><button type="button" class="ubtn" data-up="${esc(x.key)}">+ Tilføj content</button><button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button></span></div>`; };
+  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>${content(x)}`;
   const bar = (n, t) => `<div class="bar"><span style="width:${t ? Math.round((n / t) * 100) : 0}%"></span></div>`;
   const period = (c) => `${span(c.from, c.to)} ${c.to.slice(0, 4)}`;
   const list = plan.collabs.map((c, i) => ({ c, i, m: model(c) })).sort((a, b) => a.c.from.localeCompare(b.c.from));
@@ -202,6 +213,8 @@ function planView(v, d) {
     ${c.pay.note ? `<p class="muted" style="font-size:14px">${esc(c.pay.note)}</p>` : ''}
     <div>${(c.pay.steps || []).map((x) => `<div class="trip"><span><b>${esc(x.when)}</b></span><span class="muted">${esc(x.text)}</span></div>`).join('')}</div>
     ${c.pay.small ? `<p class="muted" style="font-size:13px">${esc(c.pay.small)}</p>` : ''}</section>`;
+  // Dokumenter (kontrakter)
+  if ((c.docs || []).length) h += `<section class="card"><span class="cap">Dokumenter</span><h2>Aftaler</h2><div>${c.docs.map((x) => `<div class="trip"><span><a href="${fbase}/doc/${encodeURIComponent(x.file)}" target="_blank" rel="noopener"><b>${esc(x.name)}</b></a></span><span class="muted">${esc(x.note || 'PDF')}</span></div>`).join('')}</div></section>`;
   // 4. Hele planen
   if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">${c.pay ? 4 : 3} · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
     <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = r.items.length > 0 && n === r.items.length, quiet = !r.theme;
@@ -332,10 +345,32 @@ async function signupsView(v) {
 }
 
 /* ---------------- hændelser ---------------- */
+async function uploadFiles(task, files) {
+  const id = S.cur, big = files.filter((f) => f.size > 100 * 1048576);
+  if (big.length) toast(`${big.length} fil(er) er over 100 MB og springes over – del dem som link`);
+  let n = 0;
+  for (const f of files.filter((x) => x.size <= 100 * 1048576)) {
+    toast(`Uploader ${f.name} …`);
+    const r = await fetch('/api/files/' + encodeURIComponent(id) + '/c/' + encodeURIComponent(task) + '?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || 'Upload fejlede'); continue; }
+    n++; if (j.done) S.data[id].done = j.done;
+  }
+  S.up[id] = undefined;
+  if (n) toast(`${n} fil(er) uploadet – opgaven er krydset af`);
+  show();
+}
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
   if (!t) return;
   const ds = t.dataset;
+  if (ds.up) { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,video/*,.pdf,.zip';
+    inp.onchange = () => uploadFiles(ds.up, [...inp.files]); inp.click(); return; }
+  if (ds.link) { const cur = (S.up[S.cur] && S.up[S.cur].links[ds.link]) || ''; const u = prompt('Indsæt linket til opslaget (fx fra Instagram):', cur); if (!u) return;
+    try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.link), { method: 'POST', body: { url: u } }); S.up[S.cur].links = r.links; S.data[S.cur].done = r.done; toast('Link gemt – opgaven er krydset af'); } catch (err) { toast(err.message); } return show(); }
+  if (ds.ldel) { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.ldel), { method: 'DELETE' }); S.up[S.cur].links = r.links; toast('Link fjernet'); return show(); }
+  if (ds.udel) { const [k, f] = ds.udel.split('|'); if (!confirm('Slet filen?')) return; await api('/files/' + encodeURIComponent(S.cur) + '/c/' + encodeURIComponent(k) + '/' + encodeURIComponent(f), { method: 'DELETE' });
+    S.up[S.cur].files = S.up[S.cur].files.filter((x) => !(x.task === k && x.f === f)); toast('Filen er slettet'); return show(); }
   if (ds.collab !== undefined) { S.collab = ds.collab === '' ? null : Number(ds.collab); window.scrollTo(0, 0); return show(); }
   if (ds.tab) { S.tab = ds.tab; renderChrome(); return show(); }
   if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }

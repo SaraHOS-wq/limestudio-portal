@@ -184,3 +184,12 @@ details summary::-webkit-details-marker{display:none}
 .facts.row3 dd{font-size:15px}
 .hbody h1{margin:0}
 .cbody>.row{flex-wrap:nowrap}.cname{min-width:0}
+
+/* content-uploads pr. opgave */
+.upl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 2px 12px 40px;border-bottom:1px solid var(--line);font-size:13px}
+.upl .ufile{display:inline-flex;align-items:center;gap:6px;background:#f4f4f4;border-radius:6px;padding:4px 8px}
+.upl .ux{border:0;background:none;font-size:16px;line-height:1;padding:0 2px;color:var(--mid)}
+.upl .ux:hover{color:#000}
+.upl .uacts{display:inline-flex;gap:14px;margin-left:auto}
+.upl .ubtn{border:0;background:none;padding:4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px}
+.chk:has(+.upl){border-bottom:0}
