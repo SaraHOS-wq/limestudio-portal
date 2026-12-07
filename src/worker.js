@@ -551,7 +551,8 @@ async function filesApi(request, env, url, session) {
     const f = `${Date.now().toString(36)}-${randomToken(4)}-${name}`;
     await env.FILES.put(`p/${id}/c/${task}/${f}`, request.body, { httpMetadata: { contentType: request.headers.get('content-type') || 'application/octet-stream' },
       customMetadata: { name, by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) } });
-    const done = await db.setDone(id, task, true);
+    // Karrusel-billeder til godkendelse krydser ikke opgaven af – det sker først, når opslaget er postet
+    const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
     return json({ ok: true, f, done });
   }
   if ((r = rest.match(/^\/c\/([^/]+)\/([^/]+)$/))) {
@@ -560,6 +561,31 @@ async function filesApi(request, env, url, session) {
     const key = `p/${id}/c/${task}/${f}`;
     if (method === 'GET') { const o = await env.FILES.get(key); return stream(o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
     if (method === 'DELETE') { await env.FILES.delete(key); return json({ ok: true }); }
+  }
+  // Godkendelse af karruseller: Sarah sender billeder + tekst, Limestudio godkender eller beder om rettelser
+  if (rest === '/reviews' && method === 'GET') return json((await db.getMeta('reviews:' + id)) || {});
+  if ((r = rest.match(/^\/review\/([^/]+)$/)) && method === 'POST') {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const b = await request.json().catch(() => ({}));
+    const all = (await db.getMeta('reviews:' + id)) || {};
+    const cur = all[task] || { status: 'kladde', caption: '', log: [] };
+    const who = isAdmin ? 'Limestudio' : (session.user.name || session.user.email), at = new Date().toISOString();
+    const act = String(b.action || '');
+    if (act === 'gem' || act === 'send') {
+      if (isAdmin && act === 'send') return json({ error: 'Kun talentet sender til godkendelse' }, 400);
+      cur.caption = String(b.caption || '').slice(0, 2200);
+      if (act === 'send') { if (!cur.caption.trim()) return json({ error: 'Skriv opslagsteksten først' }, 400); cur.status = 'afventer'; cur.note = ''; }
+    } else if (act === 'godkend' || act === 'ret') {
+      if (!isAdmin) return json({ error: 'Kun Limestudio kan godkende' }, 403);
+      cur.status = act === 'godkend' ? 'godkendt' : 'rettelser';
+      cur.note = String(b.note || '').slice(0, 1000);
+    } else return json({ error: 'Ukendt handling' }, 400);
+    cur.log = [...(cur.log || []), { act, who, at }].slice(-30);
+    cur.at = at;
+    all[task] = cur;
+    await db.setMeta('reviews:' + id, all);
+    return json(all);
   }
   // Link til det færdige opslag (fx Instagram) – opgaven krydses af
   if ((r = rest.match(/^\/link\/([^/]+)$/)) && (method === 'POST' || method === 'DELETE')) {

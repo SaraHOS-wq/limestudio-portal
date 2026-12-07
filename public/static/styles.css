@@ -187,11 +187,22 @@ details summary::-webkit-details-marker{display:none}
 
 /* content-uploads pr. opgave */
 .upl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 2px 12px 40px;border-bottom:1px solid var(--line);font-size:13px}
-.upl .ufile{display:inline-flex;align-items:center;gap:6px;background:#f4f4f4;border-radius:6px;padding:4px 8px}
-.upl .ux{border:0;background:none;font-size:16px;line-height:1;padding:0 2px;color:var(--mid)}
+.upl .ufile,.rev .ufile{display:inline-flex;align-items:center;gap:6px;background:#f4f4f4;border-radius:6px;padding:4px 8px}
+.upl .ux,.rev .ux{border:0;background:none;font-size:16px;line-height:1;padding:0 2px;color:var(--mid)}
 .upl .ux:hover{color:#000}
 .upl .uacts{display:inline-flex;gap:14px;margin-left:auto}
-.upl .ubtn{border:0;background:none;padding:4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px}
+.upl .ubtn,.rev .ubtn{border:0;background:none;padding:4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px}
 .chk:has(+.upl){border-bottom:0}
 .signf{display:flex;flex-direction:column;gap:10px;margin:10px 0 4px;padding:16px;background:#f6f6f6;border-radius:8px;max-width:460px}
 .signf input[name=n]{min-height:44px;padding:0 12px;border:1px solid #ccc;font-size:16px;background:#fff}
+.rev{display:flex;flex-direction:column;gap:10px;margin:4px 0 14px 40px;padding:16px;background:#f6f6f6;border-radius:8px}
+.rev textarea{width:100%;padding:10px 12px;border:1px solid #ccc;font:inherit;font-size:15px;background:#fff;resize:vertical}
+.rev .rcap{white-space:pre-wrap;font-size:15px;background:#fff;padding:10px 12px;border:1px solid #e4e4e4}
+.rev .rimgs{display:flex;flex-wrap:wrap;gap:8px}
+.rev .rthumb{position:relative;width:96px;height:120px;background:#fff;border:1px solid #e4e4e4;display:grid;place-items:center;overflow:hidden;font-size:11px;text-align:center}
+.rev .rthumb img{width:100%;height:100%;object-fit:cover}
+.rev .rthumb .ux{position:absolute;top:2px;right:2px;background:#fff;border-radius:50%;width:20px;height:20px}
+.rev .rnote{font-size:14px;padding:8px 10px;background:#fff3cd;border-radius:6px}
+.rev .rnote.ok{background:#e7f6d5}
+.rev .uacts{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.chk:has(+.rev){border-bottom:0}

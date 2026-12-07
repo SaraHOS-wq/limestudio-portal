@@ -7,8 +7,10 @@ const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filte
 const ALL_TABS = [['overview', 'Alle profiler'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
+// Portalen kan også køre inde i HOS Studio under /creator – alle API-kald og links skal have samme forstavelse
+const API = (/^\/creator(\/|$)/.test(location.pathname) ? '/creator' : '') + '/api';
 const api = async (path, opts = {}) => {
-  const r = await fetch('/api' + path, { headers: { 'content-type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await fetch(API + path, { headers: { 'content-type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || 'Fejl');
@@ -146,7 +148,11 @@ function planView(v, d) {
   const sigs = S.sig[p.id] || {};
   const myRole = admin() ? 'Limestudio' : 'Talent';
   const dDate = (iso) => new Date(iso).toLocaleString('da-DK', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const fbase = '/api/files/' + encodeURIComponent(p.id);
+  const fbase = API + '/files/' + encodeURIComponent(p.id);
+  S.rev = S.rev || {};
+  if (plan && S.rev[p.id] === undefined) { S.rev[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/reviews').then((x) => { S.rev[p.id] = x; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.rev[p.id] = {}; }); }
+  const revs = S.rev[p.id] || {};
+  const RS = { kladde: ['Kladde', ''], afventer: ['Til godkendelse', 'on'], godkendt: ['Godkendt', 'on'], rettelser: ['Rettelser', ''] };
   if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
   const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
   const first = S.me && S.me.role !== 'admin' && S.me.name ? esc(S.me.name.split(' ')[0]) : null;
@@ -170,8 +176,22 @@ function planView(v, d) {
   const tripLine = (t) => `<div class="trip ${t.to < today ? 'past' : ''}"><span><b>${esc(t.place)}</b>${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
   const kb = (n) => (n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   // Content til en opgave: upload filer eller indsæt link – opgaven krydses af automatisk
+  const review = (x, fs, link) => { const rv = revs[x.key] || { status: 'kladde', caption: '' }, [lbl, on] = RS[rv.status] || RS.kladde;
+    const locked = !admin() && (rv.status === 'afventer' || rv.status === 'godkendt'), url = (f) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis`;
+    const imgs = fs.map((f) => `<span class="rthumb"><a href="${url(f)}" target="_blank" rel="noopener">${/\.(jpe?g|png|webp|gif|heic)$/i.test(f.name) ? `<img src="${url(f)}" alt="${esc(f.name)}" loading="lazy">` : `<span>${esc(f.name)}</span>`}</a>${locked ? '' : `<button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button>`}</span>`).join('');
+    return `<div class="rev"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Godkendelse af karrusel</span><span class="tag ${on}">${lbl}</span></div>
+      ${rv.status === 'rettelser' && rv.note ? `<p class="rnote"><b>Rettelser fra Limestudio:</b> ${esc(rv.note)}</p>` : ''}
+      ${rv.status === 'godkendt' && !admin() ? `<p class="rnote ok"><b>Godkendt.</b> Du må poste karrusellen. Indsæt linket bagefter, så er opgaven klaret.</p>` : ''}
+      <div class="rimgs">${imgs || '<span class="muted" style="font-size:13px">Ingen billeder endnu.</span>'}</div>
+      ${admin() ? `<div class="rcap">${rv.caption ? esc(rv.caption) : '<span class="muted">Ingen tekst endnu.</span>'}</div>` : `<textarea rows="5" placeholder="Opslagstekst – husk at starte med REKLAME FOR KARI TRAA / AD FOR KARI TRAA og tagge @karitraa" ${locked ? 'readonly' : ''}>${esc(rv.caption || '')}</textarea>`}
+      <div class="uacts" style="margin:0">${admin()
+        ? `${rv.caption ? `<button type="button" class="ubtn" data-copytxt="${esc(x.key)}">Kopiér tekst</button>` : ''}${rv.status === 'afventer' ? `<button type="button" class="btn lime" data-rev="${esc(x.key)}|godkend">Godkend</button><button type="button" class="btn" data-rev="${esc(x.key)}|ret">Bed om rettelser</button>` : ''}`
+        : locked ? (rv.status === 'godkendt' ? `<button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button>` : '<span class="muted" style="font-size:13px">Venter på Limestudio</span>')
+        : `<button type="button" class="ubtn" data-up="${esc(x.key)}" data-draft="1">+ Tilføj billeder</button><button type="button" class="ubtn" data-rev="${esc(x.key)}|gem">Gem tekst</button><button type="button" class="btn lime" data-rev="${esc(x.key)}|send">Send til godkendelse</button>`}</div>
+      ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a></span>` : ''}</div>`; };
   const content = (x) => { if (x.date || up.off) return '';
     const fs = up.files.filter((f) => f.task === x.key), link = up.links[x.key];
+    if (x.kind === 'Karrusel') return review(x, fs, link);
     return `<div class="upl">${fs.map((f) => `<span class="ufile"><a href="${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${kb(f.size)}</span><button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button></span>`).join('')}
       ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a><button type="button" class="ux" data-ldel="${esc(x.key)}" aria-label="Fjern link">×</button></span>` : ''}
       <span class="uacts"><button type="button" class="ubtn" data-up="${esc(x.key)}">+ Tilføj content</button><button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button></span></div>`; };
@@ -201,6 +221,9 @@ function planView(v, d) {
   let h = `<div class="plan"><button type="button" class="back" data-collab="">← Alle samarbejder</button>
   <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
     <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>`;
+  // Til Limestudio: karruseller, der venter på godkendelse
+  if (admin()) { const wait = m.all.filter((x) => (revs[x.key] || {}).status === 'afventer');
+    if (wait.length) h += `<section class="card warn"><h2>Venter på din godkendelse</h2>${wait.map((x) => check(x)).join('')}</section>`; }
   // 1. Det skal du lave
   h += m.late.map((r) => `<section class="card warn"><h2>Mangler fra ${monthName(r.ym).toLowerCase()}</h2>${r.items.filter((x) => !done.has(x.key)).map(check).join('')}</section>`).join('');
   if (!m.all.length) h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Afventer aftale</h2><p class="muted">${esc(c.pending || 'Indholdet er ikke aftalt endnu.')}</p></section>`;
@@ -210,7 +233,7 @@ function planView(v, d) {
   else h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Alt er lavet</h2><p class="muted">Godt gået – der er ikke flere opgaver i dette samarbejde.</p></section>`;
   // 2. Husk
   if (c.disclosure || c.rules.length) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">2 · Husk</span><h2>Før du poster</h2></span>${c.disclosure ? `<button type="button" class="btn" data-copy="${esc(c.disclosure)}">Kopiér “${esc(c.disclosure)}”</button>` : ''}</div>
-    ${c.disclosure ? `<ul class="musts"><li>Start teksten med <b>“${esc(c.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c.tag)}</b> og slå <b>betalt partnerskab</b> til.</li><li>Karruseller: ${esc(c.brand)} kan nå at se dem, før de postes (2 hverdage). Stories skal ikke godkendes.</li></ul>
+    ${c.disclosure ? `<ul class="musts"><li>Start teksten med <b>“${esc(c.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c.tag)}</b> og slå <b>betalt partnerskab</b> til.</li></ul>
       <details><summary>Alle aftaler med ${esc(c.brand)}</summary><ol class="rules">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details>`
     : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
   // 3. Honorar (kun hvis samarbejdet har en honoraraftale)
@@ -357,19 +380,19 @@ async function signupsView(v) {
 }
 
 /* ---------------- hændelser ---------------- */
-async function uploadFiles(task, files) {
+async function uploadFiles(task, files, draft) {
   const id = S.cur, big = files.filter((f) => f.size > 100 * 1048576);
   if (big.length) toast(`${big.length} fil(er) er over 100 MB og springes over – del dem som link`);
   let n = 0;
   for (const f of files.filter((x) => x.size <= 100 * 1048576)) {
     toast(`Uploader ${f.name} …`);
-    const r = await fetch('/api/files/' + encodeURIComponent(id) + '/c/' + encodeURIComponent(task) + '?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
+    const r = await fetch(API + '/files/' + encodeURIComponent(id) + '/c/' + encodeURIComponent(task) + '?name=' + encodeURIComponent(f.name) + (draft ? '&kladde' : ''), { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast(j.error || 'Upload fejlede'); continue; }
     n++; if (j.done) S.data[id].done = j.done;
   }
   S.up[id] = undefined;
-  if (n) toast(`${n} fil(er) uploadet – opgaven er krydset af`);
+  if (n) toast(draft ? `${n} billede(r) tilføjet` : `${n} fil(er) uploadet – opgaven er krydset af`);
   show();
 }
 document.addEventListener('click', async (e) => {
@@ -377,7 +400,14 @@ document.addEventListener('click', async (e) => {
   if (!t) return;
   const ds = t.dataset;
   if (ds.up) { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,video/*,.pdf,.zip';
-    inp.onchange = () => uploadFiles(ds.up, [...inp.files]); inp.click(); return; }
+    inp.onchange = () => uploadFiles(ds.up, [...inp.files], ds.draft === '1'); inp.click(); return; }
+  if (ds.rev) { const [task, action] = ds.rev.split('|'); const box = t.closest('.rev'); const cap = box && box.querySelector('textarea');
+    let note = ''; if (action === 'ret') { note = prompt('Hvad skal rettes? (Sarah kan se beskeden)') || ''; if (!note) return; }
+    if (action === 'send' && !confirm('Send billeder og tekst til godkendelse hos Limestudio?')) return;
+    try { S.rev[S.cur] = await api('/files/' + encodeURIComponent(S.cur) + '/review/' + encodeURIComponent(task), { method: 'POST', body: { action, caption: cap ? cap.value : undefined, note } });
+      toast({ gem: 'Teksten er gemt', send: 'Sendt til godkendelse', godkend: 'Godkendt', ret: 'Rettelser sendt til Sarah' }[action]); } catch (err) { toast(err.message); }
+    return show(); }
+  if (ds.copytxt) { navigator.clipboard.writeText(((S.rev[S.cur] || {})[ds.copytxt] || {}).caption || '').then(() => toast('Teksten er kopieret')); return; }
   if (ds.link) { const cur = (S.up[S.cur] && S.up[S.cur].links[ds.link]) || ''; const u = prompt('Indsæt linket til opslaget (fx fra Instagram):', cur); if (!u) return;
     try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.link), { method: 'POST', body: { url: u } }); S.up[S.cur].links = r.links; S.data[S.cur].done = r.done; toast('Link gemt – opgaven er krydset af'); } catch (err) { toast(err.message); } return show(); }
   if (ds.ldel) { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.ldel), { method: 'DELETE' }); S.up[S.cur].links = r.links; toast('Link fjernet'); return show(); }
