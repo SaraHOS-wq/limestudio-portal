@@ -179,15 +179,19 @@ function planView(v, d) {
   const review = (x, fs, link) => { const rv = revs[x.key] || { status: 'kladde', caption: '' }, [lbl, on] = RS[rv.status] || RS.kladde;
     const locked = !admin() && (rv.status === 'afventer' || rv.status === 'godkendt'), url = (f) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis`;
     const imgs = fs.map((f) => `<span class="rthumb"><a href="${url(f)}" target="_blank" rel="noopener">${/\.(jpe?g|png|webp|gif|heic)$/i.test(f.name) ? `<img src="${url(f)}" alt="${esc(f.name)}" loading="lazy">` : `<span>${esc(f.name)}</span>`}</a>${locked ? '' : `<button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button>`}</span>`).join('');
-    return `<div class="rev"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Godkendelse af karrusel</span><span class="tag ${on}">${lbl}</span></div>
+    const disc = c.disclosure ? `${c.disclosure}${c.disclosureAlt ? ' eller ' + c.disclosureAlt : ''}` : '';
+    return `<div class="rev"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Karrusel til godkendelse</span><span class="tag ${on}">${lbl}</span></div>
       ${rv.status === 'rettelser' && rv.note ? `<p class="rnote"><b>Rettelser fra Limestudio:</b> ${esc(rv.note)}</p>` : ''}
-      ${rv.status === 'godkendt' && !admin() ? `<p class="rnote ok"><b>Godkendt.</b> Du må poste karrusellen. Indsæt linket bagefter, så er opgaven klaret.</p>` : ''}
-      <div class="rimgs">${imgs || '<span class="muted" style="font-size:13px">Ingen billeder endnu.</span>'}</div>
-      ${admin() ? `<div class="rcap">${rv.caption ? esc(rv.caption) : '<span class="muted">Ingen tekst endnu.</span>'}</div>` : `<textarea rows="5" placeholder="Opslagstekst – husk at starte med REKLAME FOR KARI TRAA / AD FOR KARI TRAA og tagge @karitraa" ${locked ? 'readonly' : ''}>${esc(rv.caption || '')}</textarea>`}
+      ${rv.status === 'godkendt' ? `<p class="rnote ok"><b>Godkendt.</b> ${admin() ? 'Sarah kan poste karrusellen.' : 'Du må poste karrusellen. Indsæt linket bagefter, så er opgaven klaret.'}</p>` : ''}
+      ${rv.status === 'afventer' && !admin() ? `<p class="rnote">Sendt til godkendelse. Du får besked her, når Limestudio har set den.</p>` : ''}
+      <div class="rstep"><b>1 · Billeder</b><span class="muted">I den rækkefølge, de skal vises</span></div>
+      <div class="rimgs">${imgs}${locked ? '' : `<button type="button" class="drop" data-up="${esc(x.key)}" data-draft="1"><b>+</b><span>Læg billeder ind</span><small>Klik eller træk filer hertil</small></button>`}</div>
+      <div class="rstep"><b>2 · Opslagstekst</b>${disc ? `<span class="muted">Start med ${esc(disc)} og tag ${esc(c.tag || '')}</span>` : ''}</div>
+      <textarea rows="6" placeholder="${esc(disc ? disc + '\n\n' : '')}Skriv teksten til opslaget her …" ${locked ? 'readonly' : ''}>${esc(rv.caption || '')}</textarea>
       <div class="uacts" style="margin:0">${admin()
-        ? `${rv.caption ? `<button type="button" class="ubtn" data-copytxt="${esc(x.key)}">Kopiér tekst</button>` : ''}${rv.status === 'afventer' ? `<button type="button" class="btn lime" data-rev="${esc(x.key)}|godkend">Godkend</button><button type="button" class="btn" data-rev="${esc(x.key)}|ret">Bed om rettelser</button>` : ''}`
-        : locked ? (rv.status === 'godkendt' ? `<button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button>` : '<span class="muted" style="font-size:13px">Venter på Limestudio</span>')
-        : `<button type="button" class="ubtn" data-up="${esc(x.key)}" data-draft="1">+ Tilføj billeder</button><button type="button" class="ubtn" data-rev="${esc(x.key)}|gem">Gem tekst</button><button type="button" class="btn lime" data-rev="${esc(x.key)}|send">Send til godkendelse</button>`}</div>
+        ? `<button type="button" class="ubtn" data-rev="${esc(x.key)}|gem">Gem tekst</button>${rv.caption ? `<button type="button" class="ubtn" data-copytxt="${esc(x.key)}">Kopiér tekst</button>` : ''}${rv.status === 'afventer' ? `<span style="flex:1"></span><button type="button" class="btn" data-rev="${esc(x.key)}|ret">Bed om rettelser</button><button type="button" class="btn lime" data-rev="${esc(x.key)}|godkend">Godkend</button>` : ''}`
+        : locked ? (rv.status === 'godkendt' ? `<button type="button" class="btn lime" data-link="${esc(x.key)}">${link ? 'Skift link' : 'Indsæt link til opslaget'}</button>` : '')
+        : `<button type="button" class="ubtn" data-rev="${esc(x.key)}|gem">Gem kladde</button><span style="flex:1"></span><button type="button" class="btn lime" data-rev="${esc(x.key)}|send"${fs.length ? '' : ' disabled title="Læg billederne ind først"'}>3 · Send til godkendelse</button>`}</div>
       ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a></span>` : ''}</div>`; };
   const content = (x) => { if (x.date || up.off) return '';
     const fs = up.files.filter((f) => f.task === x.key), link = up.links[x.key];
@@ -233,7 +237,7 @@ function planView(v, d) {
   else h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Alt er lavet</h2><p class="muted">Godt gået – der er ikke flere opgaver i dette samarbejde.</p></section>`;
   // 2. Husk
   if (c.disclosure || c.rules.length) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">2 · Husk</span><h2>Før du poster</h2></span>${c.disclosure ? `<button type="button" class="btn" data-copy="${esc(c.disclosure)}">Kopiér “${esc(c.disclosure)}”</button>` : ''}</div>
-    ${c.disclosure ? `<ul class="musts"><li>Start teksten med <b>“${esc(c.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c.tag)}</b> og slå <b>betalt partnerskab</b> til.</li></ul>
+    ${c.disclosure ? `<ul class="musts"><li>Du skal skrive enten <b>“${esc(c.disclosure)}”</b>${c.disclosureAlt ? ` eller <b>“${esc(c.disclosureAlt)}”</b>` : ''}. Start teksten med det på opslag – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c.tag)}</b> og slå <b>betalt partnerskab</b> til.</li></ul>
       <details><summary>Alle aftaler med ${esc(c.brand)}</summary><ol class="rules">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details>`
     : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
   // 3. Honorar (kun hvis samarbejdet har en honoraraftale)
@@ -456,6 +460,13 @@ document.addEventListener('click', async (e) => {
   }
   if (t.id === 'kitLink') { S.tab = 'share'; S.share.level = 'mediekit'; S.share.rates = $('#kitRates') ? $('#kitRates').checked : S.share.rates; renderChrome(); return show(); }
 });
+['dragover', 'dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => {
+  const d = e.target.closest && e.target.closest('.drop');
+  if (!d) return;
+  e.preventDefault();
+  d.classList.toggle('over', ev === 'dragover');
+  if (ev === 'drop' && e.dataTransfer.files.length) uploadFiles(d.dataset.up, [...e.dataTransfer.files], d.dataset.draft === '1');
+}));
 document.addEventListener('submit', async (e) => {
   const f = e.target.closest('form[data-sign]');
   if (!f) return;
