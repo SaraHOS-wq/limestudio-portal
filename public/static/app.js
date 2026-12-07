@@ -147,6 +147,8 @@ function planView(v, d) {
     const at = (ym) => (rows[ym] = rows[ym] || { ym, items: [], theme: null });
     for (const m of c.months) { const r = at(m.month); r.theme = m; m.tasks.forEach((t, i) => r.items.push({ key: `${m.month}-${i}`, text: t, kind: taskKind(t) })); }
     for (const ms of [...(c.milestones || [])].reverse()) at(ymOf(ms.date)).items.unshift({ key: 'ms-' + ms.date, text: ms.text, kind: dShort(ms.date), date: ms.date });
+    // Vis alle måneder i perioden – også dem uden opslag, så det står tydeligt, at der ikke skal postes
+    if (c.months.length) for (let ym = ymOf(c.from); ym <= ymOf(c.to); ) { at(ym); const [y, mo] = ym.split('-').map(Number); ym = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
     const months = Object.keys(rows).sort().map((k) => ({ ...rows[k], due: [lastDay(k), c.to].sort()[0] }));
     const all = months.flatMap((r) => r.items), n = all.filter((x) => done.has(x.key)).length;
     const open = (r) => r.items.some((x) => !done.has(x.key));
@@ -188,7 +190,7 @@ function planView(v, d) {
   if (!m.all.length) h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Afventer aftale</h2><p class="muted">${esc(c.pending || 'Indholdet er ikke aftalt endnu.')}</p></section>`;
   else if (m.next) { const left = Math.max(0, Math.round((new Date(m.next.due) - new Date(today)) / 864e5));
     h += `<section class="card now"><div class="nowhead"><div class="stack" style="gap:4px"><span class="cap">1 · ${m.next.ym === nowYm ? 'Det skal du lave nu' : 'Det næste du skal lave'}</span><h2>${monthName(m.next.ym)}</h2></div><div class="due"><b>${left}</b><span>dage til<br>${dShort(m.next.due)}</span></div></div>
-      ${m.next.theme ? `<p class="theme"><b>Tema:</b> ${esc(m.next.theme.theme)}. <span class="muted">${esc(m.next.theme.desc)}</span></p>` : ''}<div class="list2">${m.next.items.map(check).join('')}</div></section>`; }
+      ${m.next.theme ? `<p class="theme"><b>Tema:</b> ${esc(m.next.theme.theme)}. <span class="muted">${esc(m.next.theme.desc)}</span></p>` : `<p class="theme"><b>Ingen opslag denne måned.</b> <span class="muted">Du skal ikke lægge noget op for ${esc(c.brand)} i ${MDA[Number(m.next.ym.slice(5)) - 1]} – kun det her:</span></p>`}<div class="list2">${m.next.items.map(check).join('')}</div></section>`; }
   else h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Alt er lavet</h2><p class="muted">Godt gået – der er ikke flere opgaver i dette samarbejde.</p></section>`;
   // 2. Husk
   if (c.disclosure || c.rules.length) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">2 · Husk</span><h2>Før du poster</h2></span>${c.disclosure ? `<button type="button" class="btn" data-copy="${esc(c.disclosure)}">Kopiér “${esc(c.disclosure)}”</button>` : ''}</div>
@@ -197,9 +199,9 @@ function planView(v, d) {
     : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
   // 3. Hele planen
   if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">3 · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
-    <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = n === r.items.length;
-      return `<details class="mon ${r.due < today ? 'past' : ''}"><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${r.theme ? esc(r.theme.theme) : ''}</span><span class="mstat">${complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`}</span></summary>
-        <div class="mbody">${r.theme ? `<p class="muted" style="font-size:14px">${esc(r.theme.desc)}</p>` : ''}${r.items.map(check).join('')}</div></details>`; }).join('')}</div></section>`;
+    <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = r.items.length > 0 && n === r.items.length, quiet = !r.theme;
+      return `<details class="mon ${r.due < today ? 'past' : ''}"><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${quiet ? '<span class="muted">Ingen opslag denne måned</span>' : esc(r.theme.theme)}</span><span class="mstat">${!r.items.length ? '<span class="tag">Fri</span>' : complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`}</span></summary>
+        <div class="mbody">${quiet ? `<p class="muted" style="font-size:14px">Du skal ikke lægge noget op for ${esc(c.brand)} i ${MDA[Number(r.ym.slice(5)) - 1]}.${r.items.length ? ' Husk kun:' : ''}</p>` : `<p class="muted" style="font-size:14px">${esc(r.theme.desc)}</p>`}${r.items.map(check).join('')}</div></details>`; }).join('')}</div></section>`;
   h += `<p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
   v.innerHTML = h;
 }
