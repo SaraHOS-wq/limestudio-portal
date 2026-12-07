@@ -197,8 +197,13 @@ function planView(v, d) {
     ${c.disclosure ? `<ul class="musts"><li>Start teksten med <b>“${esc(c.disclosure)}”</b> – og skriv det på <b>hver</b> story.</li><li>Tag <b>${esc(c.tag)}</b> og slå <b>betalt partnerskab</b> til.</li><li>Karruseller: ${esc(c.brand)} kan nå at se dem, før de postes (2 hverdage). Stories skal ikke godkendes.</li></ul>
       <details><summary>Alle aftaler med ${esc(c.brand)}</summary><ol class="rules">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details>`
     : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
-  // 3. Hele planen
-  if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">3 · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
+  // 3. Honorar (kun hvis samarbejdet har en honoraraftale)
+  if (c.pay) h += `<section class="card"><span class="cap">3 · Honorar</span><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2>Det får du</h2><b style="font-size:26px;font-weight:400;letter-spacing:-.02em">${esc(c.pay.amount)}</b></div>
+    ${c.pay.note ? `<p class="muted" style="font-size:14px">${esc(c.pay.note)}</p>` : ''}
+    <div>${(c.pay.steps || []).map((x) => `<div class="trip"><span><b>${esc(x.when)}</b></span><span class="muted">${esc(x.text)}</span></div>`).join('')}</div>
+    ${c.pay.small ? `<p class="muted" style="font-size:13px">${esc(c.pay.small)}</p>` : ''}</section>`;
+  // 4. Hele planen
+  if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">${c.pay ? 4 : 3} · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
     <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = r.items.length > 0 && n === r.items.length, quiet = !r.theme;
       return `<details class="mon ${r.due < today ? 'past' : ''}"><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${quiet ? '<span class="muted">Ingen opslag denne måned</span>' : esc(r.theme.theme)}</span><span class="mstat">${!r.items.length ? '<span class="tag">Fri</span>' : complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`}</span></summary>
         <div class="mbody">${quiet ? `<p class="muted" style="font-size:14px">Du skal ikke lægge noget op for ${esc(c.brand)} i ${MDA[Number(r.ym.slice(5)) - 1]}.${r.items.length ? ' Husk kun:' : ''}</p>` : `<p class="muted" style="font-size:14px">${esc(r.theme.desc)}</p>`}${r.items.map(check).join('')}</div></details>`; }).join('')}</div></section>`;
