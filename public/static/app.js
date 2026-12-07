@@ -193,7 +193,7 @@ function planView(v, d) {
         : locked ? (rv.status === 'godkendt' ? `<button type="button" class="btn lime" data-link="${esc(x.key)}">${link ? 'Skift link' : 'Indsæt link til opslaget'}</button>` : '')
         : `<button type="button" class="ubtn" data-rev="${esc(x.key)}|gem">Gem kladde</button><span style="flex:1"></span><button type="button" class="btn lime" data-rev="${esc(x.key)}|send"${fs.length ? '' : ' disabled title="Læg billederne ind først"'}>3 · Send til godkendelse</button>`}</div>
       ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a></span>` : ''}</div>`; };
-  const content = (x) => { if (x.date || up.off) return '';
+  const content = (x) => { if (x.date || up.off || x.kind === 'Stories') return '';
     const fs = up.files.filter((f) => f.task === x.key), link = up.links[x.key];
     if (x.kind === 'Karrusel') return review(x, fs, link);
     return `<div class="upl">${fs.map((f) => `<span class="ufile"><a href="${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${kb(f.size)}</span><button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button></span>`).join('')}

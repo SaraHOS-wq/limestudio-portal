@@ -506,7 +506,19 @@ async function filesApi(request, env, url, session) {
   }
   if (rest === '/signatures' && method === 'GET') {
     const out = {};
-    for (const d of (PLANS[id].collabs || []).flatMap((c) => c.docs || []).filter((d) => d.sign)) out[d.file] = (await db.getMeta(`sig:${id}:${d.file}`)) || [];
+    for (const d of (PLANS[id].collabs || []).flatMap((c) => c.docs || []).filter((d) => d.sign)) {
+      // Engangsoprydning (7. dec. 2026): fjern Saras testunderskrift "Test test"
+      if (!(await db.getMeta(`cleanup:testsig1:${id}:${d.file}`))) {
+        const all = (await db.getMeta(`sig:${id}:${d.file}`)) || [], keep = all.filter((x) => !/^test\s+test$/i.test(x.name || ''));
+        if (keep.length !== all.length) {
+          await db.setMeta(`sig:${id}:${d.file}`, keep);
+          if (!keep.length) await env.FILES.delete(`p/${id}/docs/signed/${d.file}`);
+          else { const o = await env.FILES.get(`p/${id}/docs/${d.file}`); if (o) await env.FILES.put(`p/${id}/docs/signed/${d.file}`, await signedPdf(new Uint8Array(await o.arrayBuffer()), d.name, keep), { httpMetadata: { contentType: 'application/pdf' } }); }
+        }
+        await db.setMeta(`cleanup:testsig1:${id}:${d.file}`, true);
+      }
+      out[d.file] = (await db.getMeta(`sig:${id}:${d.file}`)) || [];
+    }
     return json(out);
   }
   if ((r = rest.match(/^\/sign\/([^/]+)$/)) && method === 'POST') {
