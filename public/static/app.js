@@ -141,6 +141,11 @@ function planView(v, d) {
   S.up = S.up || {};
   if (plan && S.up[p.id] === undefined) { S.up[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/uploads').then((u) => { S.up[p.id] = u; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.up[p.id] = { files: [], links: {}, off: true }; }); }
   const up = S.up[p.id] || { files: [], links: {} };
+  S.sig = S.sig || {};
+  if (plan && S.sig[p.id] === undefined && plan.collabs.some((c) => (c.docs || []).some((x) => x.sign))) { S.sig[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/signatures').then((x) => { S.sig[p.id] = x; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.sig[p.id] = {}; }); }
+  const sigs = S.sig[p.id] || {};
+  const myRole = admin() ? 'Limestudio' : 'Talent';
+  const dDate = (iso) => new Date(iso).toLocaleString('da-DK', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const fbase = '/api/files/' + encodeURIComponent(p.id);
   if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
   const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
@@ -214,7 +219,14 @@ function planView(v, d) {
     <div>${(c.pay.steps || []).map((x) => `<div class="trip"><span><b>${esc(x.when)}</b></span><span class="muted">${esc(x.text)}</span></div>`).join('')}</div>
     ${c.pay.small ? `<p class="muted" style="font-size:13px">${esc(c.pay.small)}</p>` : ''}</section>`;
   // Dokumenter (kontrakter)
-  if ((c.docs || []).length) h += `<section class="card"><span class="cap">Dokumenter</span><h2>Aftaler</h2><div>${c.docs.map((x) => `<div class="trip"><span><a href="${fbase}/doc/${encodeURIComponent(x.file)}" target="_blank" rel="noopener"><b>${esc(x.name)}</b></a></span><span class="muted">${esc(x.note || 'PDF')}</span></div>`).join('')}</div></section>`;
+  const docRow = (x) => { const ss = sigs[x.file] || [], mine = ss.find((y) => y.role === myRole), u = fbase + '/doc/' + encodeURIComponent(x.file);
+    const status = !x.sign ? esc(x.note || 'PDF') : ss.length ? ss.map((y) => `Underskrevet af ${esc(y.name)} · ${dDate(y.at)}`).join('<br>') : esc(x.note || 'Venter på underskrift');
+    return `<div class="trip"><span><a href="${u}${ss.length ? '?underskrevet' : ''}" target="_blank" rel="noopener"><b>${esc(x.name)}</b></a></span><span class="muted">${status}</span>
+      ${x.sign && !mine && S.sig[p.id] ? `<form class="signf" data-sign="${esc(x.file)}"><p style="font-size:14px">Læs <a href="${u}" target="_blank" rel="noopener">aftalen</a>, og underskriv den her.</p>
+        <input name="n" autocomplete="name" placeholder="Dit fulde navn" required minlength="4" value="${esc(admin() ? '' : (S.me.name || ''))}">
+        <label class="row" style="gap:8px;font-size:14px"><input type="checkbox" name="a" required> Jeg har læst og accepterer aftalen</label>
+        <button type="submit" class="btn lime">Underskriv</button></form>` : ''}</div>`; };
+  if ((c.docs || []).length) h += `<section class="card"><span class="cap">Dokumenter</span><h2>Aftaler</h2><div>${c.docs.map(docRow).join('')}</div></section>`;
   // 4. Hele planen
   if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">${c.pay ? 4 : 3} · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
     <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = r.items.length > 0 && n === r.items.length, quiet = !r.theme;
@@ -413,6 +425,14 @@ document.addEventListener('click', async (e) => {
     S.data[S.cur].profile.rates = rates; toast('Priser gemt'); return;
   }
   if (t.id === 'kitLink') { S.tab = 'share'; S.share.level = 'mediekit'; S.share.rates = $('#kitRates') ? $('#kitRates').checked : S.share.rates; renderChrome(); return show(); }
+});
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('form[data-sign]');
+  if (!f) return;
+  e.preventDefault();
+  const btn = f.querySelector('button'); btn.disabled = true;
+  try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/sign/' + encodeURIComponent(f.dataset.sign), { method: 'POST', body: { name: f.n.value, accept: f.a.checked } });
+    S.sig[S.cur][f.dataset.sign] = r.signatures; toast('Aftalen er underskrevet'); show(); } catch (err) { toast(err.message); btn.disabled = false; }
 });
 document.addEventListener('change', (e) => {
   const el = e.target;

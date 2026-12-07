@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import FILES from './files.generated.js';
 import PLANS from './plans.js';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 const serve = (file) => {
   const f = FILES[file];
@@ -449,6 +450,33 @@ async function viewerApi(request, env, url, user) {
 /* ------------------------------------------------------------------ */
 const MAX_UPLOAD = 100 * 1024 * 1024; // Workers tager imod op til 100 MB pr. request
 const safeName = (n) => String(n || 'fil').normalize('NFC').replace(/[^\p{L}\p{N}._ -]+/gu, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'fil';
+// Underskrevet kopi: den originale PDF + en side med underskriftsbevis
+const DK = (iso) => new Date(iso).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const winAnsi = (t) => String(t).replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u20AC]/g, '?');
+async function signedPdf(bytes, title, sigs) {
+  const pdf = await PDFDocument.load(bytes);
+  const font = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const pg = pdf.addPage([595.28, 841.89]);
+  let y = 780;
+  const line = (t, o = {}) => { pg.drawText(winAnsi(t), { x: 56, y, size: o.size || 10, font: o.bold ? bold : font, color: o.grey ? rgb(0.4, 0.4, 0.4) : rgb(0, 0, 0) }); y -= o.gap || 16; };
+  line('LIMESTUDIO', { size: 9, bold: true, gap: 30 });
+  line('Underskriftsbevis', { size: 20, bold: true, gap: 26 });
+  line(title, { size: 12, gap: 30 });
+  for (const s of sigs) {
+    line(s.role === 'Limestudio' ? 'Limestudio / House of Share ApS' : 'Talent', { size: 9, bold: true, grey: true, gap: 16 });
+    line(`Underskrevet af: ${s.name}`, { bold: true });
+    line(`Login: ${s.email}`);
+    line(`Tidspunkt: ${DK(s.at)} (dansk tid)`);
+    line(`IP-adresse: ${s.ip || 'ukendt'}`);
+    line(`Enhed: ${s.ua.slice(0, 90)}`, { size: 8, grey: true, gap: 26 });
+  }
+  line('Dokumentets fingeraftryk (SHA-256 af den underskrevne PDF, uden denne side):', { size: 9, grey: true, gap: 13 });
+  line(sigs[0].sha256, { size: 8, gap: 26 });
+  line('Underskrevet elektronisk i Limestudio-portalen efter login. Hver part har skrevet sit fulde navn', { size: 9, grey: true, gap: 13 });
+  line('og bekræftet, at de har læst og accepterer aftalen.', { size: 9, grey: true });
+  return pdf.save();
+}
+
 async function filesApi(request, env, url, session) {
   const m = url.pathname.match(/^\/api\/files\/([^/]+)(\/.*)?$/);
   const id = decodeURIComponent(m[1]), rest = m[2] || '/';
@@ -468,12 +496,38 @@ async function filesApi(request, env, url, session) {
     return new Response(obj.body, { headers: h });
   };
   let r;
-  // Kontrakter (lægges ind af Limestudio, kan kun læses)
+  // Kontrakter (lægges ind af Limestudio, kan kun læses – og evt. underskrives)
+  const docOf = (file) => (PLANS[id].collabs || []).flatMap((c) => c.docs || []).find((d) => d.file === file);
   if ((r = rest.match(/^\/doc\/([^/]+)$/)) && method === 'GET') {
     const file = decodeURIComponent(r[1]);
-    const ok = (PLANS[id].collabs || []).some((c) => (c.docs || []).some((d) => d.file === file));
-    if (!ok) return json({ error: 'Ikke fundet' }, 404);
+    if (!docOf(file)) return json({ error: 'Ikke fundet' }, 404);
+    if (url.searchParams.has('underskrevet')) { const o = await env.FILES.get(`p/${id}/docs/signed/${file}`); if (o) return stream(o, file.replace(/\.pdf$/i, '') + '-underskrevet.pdf', true); }
     return stream(await env.FILES.get(`p/${id}/docs/${file}`), file, true);
+  }
+  if (rest === '/signatures' && method === 'GET') {
+    const out = {};
+    for (const d of (PLANS[id].collabs || []).flatMap((c) => c.docs || []).filter((d) => d.sign)) out[d.file] = (await db.getMeta(`sig:${id}:${d.file}`)) || [];
+    return json(out);
+  }
+  if ((r = rest.match(/^\/sign\/([^/]+)$/)) && method === 'POST') {
+    const file = decodeURIComponent(r[1]), d = docOf(file);
+    if (!d || !d.sign) return json({ error: 'Dokumentet kan ikke underskrives her' }, 400);
+    const b = await request.json().catch(() => ({}));
+    const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (name.length < 4 || !b.accept) return json({ error: 'Skriv dit fulde navn og sæt flueben' }, 400);
+    const role = isAdmin ? 'Limestudio' : 'Talent';
+    const sigs = (await db.getMeta(`sig:${id}:${file}`)) || [];
+    if (sigs.some((x) => x.role === role)) return json({ error: 'Du har allerede underskrevet' }, 409);
+    const orig = await env.FILES.get(`p/${id}/docs/${file}`);
+    if (!orig) return json({ error: 'Dokumentet mangler' }, 404);
+    const bytes = new Uint8Array(await orig.arrayBuffer());
+    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    if (sigs.length && sigs[0].sha256 !== sha) return json({ error: 'Dokumentet er ændret siden første underskrift – kontakt Limestudio' }, 409);
+    sigs.push({ role, name, email: isAdmin ? String(env.ADMIN_EMAIL || '') : session.user.email, at: new Date().toISOString(),
+      ip: request.headers.get('cf-connecting-ip') || '', ua: (request.headers.get('user-agent') || '').slice(0, 200), sha256: sha });
+    await env.FILES.put(`p/${id}/docs/signed/${file}`, await signedPdf(bytes, d.name, sigs), { httpMetadata: { contentType: 'application/pdf' } });
+    await db.setMeta(`sig:${id}:${file}`, sigs);
+    return json({ ok: true, signatures: sigs });
   }
   // Liste over uploads + links pr. opgave
   if (rest === '/uploads' && method === 'GET') {

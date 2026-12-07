@@ -8,6 +8,7 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
+    "pdf-lib": "^1.17.1",
     "wrangler": "4.160.1"
   }
 }

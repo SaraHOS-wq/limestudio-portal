@@ -193,3 +193,5 @@ details summary::-webkit-details-marker{display:none}
 .upl .uacts{display:inline-flex;gap:14px;margin-left:auto}
 .upl .ubtn{border:0;background:none;padding:4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px}
 .chk:has(+.upl){border-bottom:0}
+.signf{display:flex;flex-direction:column;gap:10px;margin:10px 0 4px;padding:16px;background:#f6f6f6;border-radius:8px;max-width:460px}
+.signf input[name=n]{min-height:44px;padding:0 12px;border:1px solid #ccc;font-size:16px;background:#fff}
