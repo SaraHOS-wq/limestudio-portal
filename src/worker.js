@@ -640,7 +640,7 @@ async function adminApi(request, env, url) {
     const r = await db.createUser({ id: 'u_' + randomToken(10), email, name: String(body.name || '').slice(0, 80), profiles: c.profiles || [],
       sections: c.sections && c.sections.length ? c.sections : ['dashboard', 'profile'], invite, invite_expires: new Date(Date.now() + 14 * 864e5).toISOString() });
     if (r.error) return json(r, 400);
-    return json({ ok: true, invite: `${url.origin}/invite/${invite}` });
+    return json({ ok: true, invite: `${publicBase(env, url)}/invite/${invite}` });
   }
   if ((m = path.match(/^\/users\/([^/]+)$/))) {
     const id = decodeURIComponent(m[1]);
@@ -650,7 +650,7 @@ async function adminApi(request, env, url) {
   if ((m = path.match(/^\/users\/([^/]+)\/invite$/)) && method === 'POST') {
     const invite = randomToken(24);
     await db.updateUser(decodeURIComponent(m[1]), { invite, invite_expires: new Date(Date.now() + 14 * 864e5).toISOString() });
-    return json({ invite: `${url.origin}/invite/${invite}` });
+    return json({ invite: `${publicBase(env, url)}/invite/${invite}` });
   }
   // Kun til lokal test (DEV_SEED sættes aldrig i den rigtige portal)
   if (path === '/dev/seed' && method === 'POST' && env.DEV_SEED === '1') {
@@ -683,7 +683,7 @@ async function adminApi(request, env, url) {
     await db.createShare({ token, profile: String(body.profile), brand: String(body.brand || '').slice(0, 80), level,
       media_ids: Array.isArray(body.media_ids) ? body.media_ids.map(String) : [], show_rates: !!body.show_rates, lang: body.lang,
       expires: days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null });
-    return json({ token, url: `${url.origin}/b/${token}` });
+    return json({ token, url: `${publicBase(env, url)}/b/${token}` });
   }
   if ((m = path.match(/^\/shares\/([^/]+)$/)) && method === 'DELETE') { await db.deleteShare(m[1]); return json({ ok: true }); }
   return json({ error: 'Ukendt' }, 404);
@@ -695,6 +695,12 @@ async function adminApi(request, env, url) {
 const page = (_env, _request, file) => serve(file);
 
 export { parseKursus };
+
+// Offentlig adresse til links, der deles (invitationer, brand-links).
+// Sættes som variablen PUBLIC_URL, fx https://portal.limestudio.dk – ellers bruges den adresse, siden blev åbnet på.
+function publicBase(env, url) {
+  return (env.PUBLIC_URL || url.origin).replace(/\/+$/, '');
+}
 
 export default {
   async fetch(request, env) {
