@@ -179,7 +179,7 @@ function planView(v, d) {
   // Content til en opgave: upload filer eller indsæt link – opgaven krydses af automatisk
   const review = (x, fs, link) => { const rv = revs[x.key] || { status: 'kladde', caption: '' }, [lbl, on] = RS[rv.status] || RS.kladde;
     const locked = !admin() && (rv.status === 'afventer' || rv.status === 'godkendt'), url = (f) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis`;
-    const imgs = fs.map((f) => `<span class="rthumb"><a href="${url(f)}" target="_blank" rel="noopener">${/\.(jpe?g|png|webp|gif|heic)$/i.test(f.name) ? `<img src="${url(f)}" alt="${esc(f.name)}" loading="lazy">` : `<span>${esc(f.name)}</span>`}</a>${locked ? '' : `<button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button>`}</span>`).join('');
+    const imgs = fs.map((f) => `<span class="rthumb"><a href="${url(f)}" target="_blank" rel="noopener">${/\.(jpe?g|png|webp|gif|heic)$/i.test(f.name) ? `<img src="${url(f)}" alt="${esc(f.name)}" loading="lazy">` : `<span>${esc(f.name)}</span>`}</a>${locked ? '' : `<button type="button" class="ux" data-fdel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button>`}</span>`).join('');
     const disc = c.disclosure ? `${c.disclosure}${c.disclosureAlt ? ' eller ' + c.disclosureAlt : ''}` : '';
     return `<div class="rev"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Karrusel til godkendelse</span><span class="tag ${on}">${lbl}</span></div>
       ${rv.status === 'rettelser' && rv.note ? `<p class="rnote"><b>Rettelser fra Limestudio:</b> ${esc(rv.note)}</p>` : ''}
@@ -197,7 +197,7 @@ function planView(v, d) {
   const content = (x) => { if (x.date || up.off || x.kind === 'Stories') return '';
     const fs = up.files.filter((f) => f.task === x.key), link = up.links[x.key];
     if (x.kind === 'Karrusel') return review(x, fs, link);
-    return `<div class="upl">${fs.map((f) => `<span class="ufile"><a href="${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${kb(f.size)}</span><button type="button" class="ux" data-udel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button></span>`).join('')}
+    return `<div class="upl">${fs.map((f) => `<span class="ufile"><a href="${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${kb(f.size)}</span><button type="button" class="ux" data-fdel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button></span>`).join('')}
       ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a><button type="button" class="ux" data-ldel="${esc(x.key)}" aria-label="Fjern link">×</button></span>` : ''}
       <span class="uacts"><button type="button" class="ubtn" data-up="${esc(x.key)}">+ Tilføj content</button><button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button></span></div>`; };
   const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>${content(x)}`;
@@ -513,7 +513,7 @@ document.addEventListener('click', async (e) => {
   if (ds.link) { const cur = (S.up[S.cur] && S.up[S.cur].links[ds.link]) || ''; const u = prompt('Indsæt linket til opslaget (fx fra Instagram):', cur); if (!u) return;
     try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.link), { method: 'POST', body: { url: u } }); S.up[S.cur].links = r.links; S.data[S.cur].done = r.done; toast('Link gemt – opgaven er krydset af'); } catch (err) { toast(err.message); } return show(); }
   if (ds.ldel) { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.ldel), { method: 'DELETE' }); S.up[S.cur].links = r.links; toast('Link fjernet'); return show(); }
-  if (ds.udel) { const [k, f] = ds.udel.split('|'); if (!confirm('Slet filen?')) return; await api('/files/' + encodeURIComponent(S.cur) + '/c/' + encodeURIComponent(k) + '/' + encodeURIComponent(f), { method: 'DELETE' });
+  if (ds.fdel) { const [k, f] = ds.fdel.split('|'); if (!confirm('Slet filen?')) return; await api('/files/' + encodeURIComponent(S.cur) + '/c/' + encodeURIComponent(k) + '/' + encodeURIComponent(f), { method: 'DELETE' });
     S.up[S.cur].files = S.up[S.cur].files.filter((x) => !(x.task === k && x.f === f)); toast('Filen er slettet'); return show(); }
   if (ds.wnew) { S.leadOpen = 'new'; return show(); }
   if (ds.wreload) { S.wishes = null; loadWishes(true); return show(); }
