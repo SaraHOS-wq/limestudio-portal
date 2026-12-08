@@ -1,7 +1,7 @@
 // Limestudio Portal – Cloudflare Worker
 // Henter Instagram-tal via Windsor.ai, gemmer dem i SQLite (Durable Object) og
 // serverer admin-portalen (kun med login) samt offentlige brand-links (/b/<token>).
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import FILES from './files.generated.js';
 import PLANS from './plans.js';
 
@@ -521,6 +521,16 @@ async function adminApi(request, env, url) {
 const page = (_env, _request, file) => serve(file);
 
 export { parseKursus };
+
+// Automatisk admin-login fra HOS Studio. Kun tilgængelig via service binding
+// (hos-intern: LSPORTAL_SSO, entrypoint "HosSSO"), aldrig fra internettet.
+// HOS Studio kalder den kun for brugere der er Lime Studio-admin i HOS Studio.
+export class HosSSO extends WorkerEntrypoint {
+  async adminSession() {
+    if (!this.env.SESSION_SECRET) return null;
+    return makeSession(this.env, 'admin');
+  }
+}
 
 export default {
   async fetch(request, env) {
