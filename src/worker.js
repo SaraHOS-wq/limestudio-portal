@@ -58,6 +58,8 @@ export class Store extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS wishes (
       id TEXT PRIMARY KEY, profile TEXT, brand TEXT, why TEXT, contact TEXT, status TEXT DEFAULT 'ny', owner TEXT, next_step TEXT,
       due TEXT, note TEXT, reply TEXT, priority INTEGER DEFAULT 0, source TEXT, created_by TEXT, created TEXT, updated TEXT, log TEXT DEFAULT '[]')`);
+    // Kontaktsektion pr. brand (kun Limestudio): navn, titel, telefoner, mail, adresse, web, Instagram
+    try { this.sql.exec("ALTER TABLE wishes ADD COLUMN details TEXT DEFAULT '{}'"); } catch (_) { /* findes allerede */ }
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
@@ -200,13 +202,13 @@ export class Store extends DurableObject {
   listWishes(profiles) {
     const rows = profiles ? this.q(`SELECT * FROM wishes WHERE profile IN (${profiles.map(() => '?').join(',') || "''"}) ORDER BY created DESC`, ...profiles)
       : this.q('SELECT * FROM wishes ORDER BY created DESC');
-    return rows.map((w) => ({ ...w, log: JSON.parse(w.log || '[]') }));
+    return rows.map((w) => ({ ...w, log: JSON.parse(w.log || '[]'), details: JSON.parse(w.details || '{}') }));
   }
-  getWish(id) { const w = this.q('SELECT * FROM wishes WHERE id = ?', id)[0]; return w ? { ...w, log: JSON.parse(w.log || '[]') } : null; }
+  getWish(id) { const w = this.q('SELECT * FROM wishes WHERE id = ?', id)[0]; return w ? { ...w, log: JSON.parse(w.log || '[]'), details: JSON.parse(w.details || '{}') } : null; }
   saveWish(w) {
-    this.q(`INSERT OR REPLACE INTO wishes (id, profile, brand, why, contact, status, owner, next_step, due, note, reply, priority, source, created_by, created, updated, log)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      w.id, w.profile, w.brand, w.why, w.contact, w.status, w.owner, w.next_step, w.due, w.note, w.reply, w.priority ? 1 : 0, w.source, w.created_by, w.created, w.updated, JSON.stringify(w.log || []));
+    this.q(`INSERT OR REPLACE INTO wishes (id, profile, brand, why, contact, status, owner, next_step, due, note, reply, priority, source, created_by, created, updated, log, details)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      w.id, w.profile, w.brand, w.why, w.contact, w.status, w.owner, w.next_step, w.due, w.note, w.reply, w.priority ? 1 : 0, w.source, w.created_by, w.created, w.updated, JSON.stringify(w.log || []), JSON.stringify(w.details || {}));
     return this.getWish(w.id);
   }
   deleteWish(id) { this.q('DELETE FROM wishes WHERE id = ?', id); }
@@ -446,6 +448,21 @@ async function planDone(b, db, id) {
 /* Brand-ønsker ------------------------------------------------------ */
 const WISH_STATUS = ['ny', 'kontaktet', 'dialog', 'aftale', 'afvist'];
 const cut = (v, n) => String(v ?? '').trim().slice(0, n);
+const DETAIL_FIELDS = [['name', 100], ['title', 100], ['phone', 40], ['phone_main', 40], ['email', 160], ['address', 300], ['web', 300], ['instagram', 300]];
+const cleanDetails = (d) => Object.fromEntries(DETAIL_FIELDS.map(([k, n]) => [k, cut((d || {})[k], n)]).filter(([, v]) => v));
+// Engangs-indlæsning af kontakter, Sara har bedt om (kører én gang, når admin åbner Reach out)
+const SEED_LEADS = [{ key: 'seed:lead:cecilie-bahnsen', brand: 'Cecilie Bahnsen', contact: '',
+  details: { name: 'Mie Marie Ejdrup', title: 'CEO', phone: '+45 5077 5191', phone_main: '+45 5353 3087', email: 'me@ceciliebahnsen.com',
+    address: 'Vermundsgade 38C, 2100 København Ø, Danmark', web: 'https://ceciliebahnsen.com', instagram: 'https://instagram.com/ceciliebahnsen' } }];
+async function seedLeads(db) {
+  for (const x of SEED_LEADS) {
+    if (await db.getMeta(x.key)) continue;
+    const now = new Date().toISOString();
+    await db.saveWish({ id: 'w_' + randomToken(10), profile: '', brand: x.brand, why: '', contact: x.contact, status: 'ny', owner: '', next_step: '', due: null, note: '', reply: '',
+      priority: false, source: 'limestudio', created_by: 'Limestudio', created: now, updated: now, log: [{ at: now, who: 'Limestudio', act: 'oprettet' }], details: x.details });
+    await db.setMeta(x.key, now);
+  }
+}
 // Det creatoren ser: ingen interne noter
 const wishForViewer = (w) => ({ id: w.id, profile: w.profile, brand: w.brand, why: w.why, contact: w.contact, status: w.status, reply: w.reply,
   created: w.created, updated: w.updated, mine: w.source === 'creator' });
@@ -458,17 +475,19 @@ async function wishesApi(request, env, path, who) {
   const by = who.admin ? 'Limestudio' : (who.user.name || who.user.email);
   const now = new Date().toISOString();
   // Creatoren ser kun de ønsker, hun selv har sendt (ikke Limestudios egne leads)
+  if (path === '/wishes' && method === 'GET' && who.admin) await seedLeads(db);
   if (path === '/wishes' && method === 'GET') return json((await db.listWishes(allowed)).filter((w) => who.admin || w.source === 'creator').map(out));
   if (path === '/wishes' && method === 'POST') {
     const b = await request.json().catch(() => ({}));
     const profile = String(b.profile || '');
-    if (!profile || !ok(profile)) return json({ error: 'Ikke tilladt' }, 403);
+    if (who.admin ? false : (!profile || !ok(profile))) return json({ error: 'Ikke tilladt' }, 403);
     const brand = cut(b.brand, 80);
     if (!brand) return json({ error: 'Skriv navnet på brandet' }, 400);
     if (!who.admin && (await db.listWishes([profile])).filter((w) => w.created_by === by && w.created > new Date(Date.now() - 864e5).toISOString()).length >= 30) return json({ error: 'Du har sendt mange ønsker i dag – prøv igen i morgen' }, 429);
     const w = { id: 'w_' + randomToken(10), profile, brand, why: cut(b.why, 1500), contact: cut(b.contact, 300), status: 'ny', owner: who.admin ? cut(b.owner, 60) : '',
       next_step: who.admin ? cut(b.next_step, 200) : '', due: who.admin && /^\d{4}-\d{2}-\d{2}$/.test(b.due || '') ? b.due : null, note: who.admin ? cut(b.note, 4000) : '', reply: '',
-      priority: !!b.priority, source: who.admin ? 'limestudio' : 'creator', created_by: by, created: now, updated: now, log: [{ at: now, who: by, act: 'oprettet' }] };
+      priority: !!b.priority, source: who.admin ? 'limestudio' : 'creator', created_by: by, created: now, updated: now, log: [{ at: now, who: by, act: 'oprettet' }],
+      details: who.admin ? cleanDetails(b.details) : {} };
     return json(out(await db.saveWish(w)));
   }
   const m = path.match(/^\/wishes\/([^/]+)$/);
@@ -492,6 +511,8 @@ async function wishesApi(request, env, path, who) {
     if (!w.brand) return json({ error: 'Brandet skal have et navn' }, 400);
     if (b.due !== undefined) w.due = /^\d{4}-\d{2}-\d{2}$/.test(b.due || '') ? b.due : null;
     if (b.priority !== undefined) w.priority = !!b.priority;
+    if (b.details !== undefined) w.details = cleanDetails(b.details);
+    if (b.profile !== undefined) w.profile = String(b.profile || '');
     if (b.status !== undefined && WISH_STATUS.includes(b.status) && b.status !== w.status) { w.log = [...w.log, { at: now, who: by, act: b.status }].slice(-40); w.status = b.status; }
   }
   w.updated = now;

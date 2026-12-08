@@ -255,3 +255,12 @@ details summary::-webkit-details-marker{display:none}
   .lcol .lhead{display:none}
 }
 @media (max-width:640px){.sheet{padding:18px 18px 40px}.wishes .wform{padding:14px}}
+.lcontact{font-size:13px}
+.csec{border:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px;background:var(--soft)}
+.csec legend{padding:0 6px}
+.cgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}
+.cgrid .wide{grid-column:1/-1}
+.cact{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid #000;background:#fff;font-size:11px;letter-spacing:.06em;text-transform:uppercase;text-decoration:none}
+.cact:hover{background:#000;color:#fff}
+@media (max-width:520px){.cgrid{grid-template-columns:1fr}}
+.cgrid>.field{min-width:0}.cgrid input{width:100%;min-width:0}

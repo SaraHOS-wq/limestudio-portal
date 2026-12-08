@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Brand-ønsker'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 // Portalen kan også køre inde i HOS Studio under /creator – alle API-kald og links skal have samme forstavelse
@@ -311,7 +311,7 @@ async function shareView(v, d) {
 
 /* ---------------- brand-ønsker ---------------- */
 // Creatoren foreslår brands; Limestudio rækker ud og styrer forløbet i "Brand-ønsker"
-const WS = [['ny', 'Nyt ønske', 'Modtaget'], ['kontaktet', 'Kontaktet', 'Vi har rakt ud'], ['dialog', 'I dialog', 'I dialog'], ['aftale', 'Aftale', 'Aftale på plads'], ['afvist', 'Ikke nu', 'Ikke lige nu']];
+const WS = [['ny', 'Ny', 'Modtaget'], ['kontaktet', 'Kontaktet', 'Vi har rakt ud'], ['dialog', 'I dialog', 'I dialog'], ['aftale', 'Aftale', 'Aftale på plads'], ['afvist', 'Ikke nu', 'Ikke lige nu']];
 const wsLabel = (st, forCreator) => { const x = WS.find(([k]) => k === st) || WS[0]; return forCreator ? x[2] : x[1]; };
 const TEAM = ['Sara', 'Ofelia', 'Tindra', 'Vigga'];
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -332,9 +332,9 @@ function wishBlock(p) {
       ${w.why ? `<p class="muted" style="font-size:14px;white-space:pre-line">${esc(w.why)}</p>` : ''}
       ${w.contact ? `<span style="font-size:13px">Kontakt: ${linkify(w.contact)}</span>` : ''}
       ${w.reply ? `<p class="rnote"><b>Limestudio:</b> ${esc(w.reply)}</p>` : ''}
-      <span class="row muted" style="font-size:12px;justify-content:space-between">Sendt ${day(w.created)}${me && w.mine && w.status === 'ny' ? `<button type="button" class="ulink" data-wdel="${esc(w.id)}">Træk tilbage</button>` : ''}${!me ? `<button type="button" class="ulink" data-wopen="${esc(w.id)}">Åbn i Brand-ønsker →</button>` : ''}</span></div>`;
+      <span class="row muted" style="font-size:12px;justify-content:space-between">Sendt ${day(w.created)}${me && w.mine && w.status === 'ny' ? `<button type="button" class="ulink" data-wdel="${esc(w.id)}">Træk tilbage</button>` : ''}${!me ? `<button type="button" class="ulink" data-wopen="${esc(w.id)}">Åbn i Reach out →</button>` : ''}</span></div>`;
   return `<section class="card wishes" id="wishes"><div class="stack" style="gap:4px"><span class="cap">Brand-ønsker</span><h2>${me ? 'Hvem drømmer du om at arbejde med?' : 'Brands ' + esc(nameOf(p).split(' ')[0]) + ' gerne vil arbejde med'}</h2>
-      <p class="muted" style="font-size:14px">${me ? 'Skriv de brands, du gerne vil samarbejde med. Limestudio rækker ud, og du kan følge med her.' : 'Ønsker sendt fra creatoren. Styr dem under Brand-ønsker.'}</p></div>
+      <p class="muted" style="font-size:14px">${me ? 'Skriv de brands, du gerne vil samarbejde med. Limestudio rækker ud, og du kan følge med her.' : 'Ønsker sendt fra creatoren. Styr dem under Reach out.'}</p></div>
     ${me ? `<form class="wform" data-wishform="${esc(p.id)}">
       <div class="field"><label for="wb">Brand</label><input id="wb" name="brand" required maxlength="80" placeholder="Fx Patagonia" autocomplete="off"></div>
       <div class="field"><label for="ww">Hvorfor passer I sammen?</label><textarea id="ww" name="why" rows="3" maxlength="1500" placeholder="Fx: Jeg bruger deres jakker på alle mine ture, og mine følgere spørger tit til dem."></textarea></div>
@@ -346,38 +346,53 @@ function wishBlock(p) {
 function leadsView(v) {
   loadWishes();
   const all = S.wishes;
-  const head = `<section class="head"><div class="stack"><span class="cap">Creators · pipeline</span><h1>Brand-ønsker</h1></div>
+  const head = `<section class="head"><div class="stack"><span class="cap">Creators · brands vi rækker ud til</span><h1>Reach out</h1></div>
     <div class="row"><button type="button" class="btn lime" data-wnew="1">+ Nyt brand</button><button type="button" class="btn" data-wreload="1">Hent igen</button></div></section>`;
   if (!all) { v.innerHTML = head + '<p class="muted">Henter …</p>' + leadSheet(); return; }
   const today = todayIso(), pf = S.leadProfile || '', q = (S.leadQ || '').toLowerCase();
-  const pname = (id) => { const x = S.profiles.find((p) => p.id === id); return x ? nameOf(x) : 'Ukendt profil'; };
-  const list = all.filter((w) => (!pf || w.profile === pf) && (!q || (w.brand + ' ' + (w.why || '') + ' ' + (w.owner || '')).toLowerCase().includes(q)));
+  const pname = (id) => { const x = S.profiles.find((p) => p.id === id); return x ? nameOf(x) : null; };
+  const dt = (w) => w.details || {};
+  const list = all.filter((w) => (!pf || (pf === '_none' ? !pname(w.profile) : w.profile === pf)) && (!q || [w.brand, w.why, w.owner, dt(w).name, dt(w).email].join(' ').toLowerCase().includes(q)));
   const late = list.filter((w) => openLead(w) && w.due && w.due < today);
   const col = S.leadCol || 'ny';
   const sorted = (xs) => xs.sort((a, b) => (b.priority - a.priority) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || String(b.created).localeCompare(String(a.created)));
   const card = (w) => { const over = openLead(w) && w.due && w.due < today;
     return `<button type="button" class="lcard ${over ? 'late' : ''}" data-wopen="${esc(w.id)}">
       <span class="row" style="justify-content:space-between;gap:6px;align-items:baseline"><b>${w.priority ? '<span class="star" title="Prioritet">★</span> ' : ''}${esc(w.brand)}</b>${w.owner ? `<span class="av sm" title="Ansvarlig: ${esc(w.owner)}">${esc(w.owner.slice(0, 2).toUpperCase())}</span>` : ''}</span>
-      <span class="muted lsub">${w.source === 'creator' ? 'Ønske fra ' : 'Til '}${esc(pname(w.profile).split(' ')[0])} · ${day(w.created)}</span>
+      <span class="muted lsub">${w.source === 'creator' ? 'Ønske fra ' + esc((pname(w.profile) || '').split(' ')[0]) : pname(w.profile) ? 'Til ' + esc(pname(w.profile).split(' ')[0]) : 'Limestudio'} · ${day(w.created)}</span>
+      ${dt(w).name ? `<span class="lcontact">${esc(dt(w).name)}${dt(w).title ? ' · ' + esc(dt(w).title) : ''}</span>` : ''}
       ${w.why ? `<span class="lwhy">${esc(w.why)}</span>` : ''}
       ${w.next_step || w.due ? `<span class="lnext">${w.next_step ? esc(w.next_step) : 'Næste skridt'}${w.due ? ` <span class="${over ? 'lred' : 'muted'}">· ${over ? 'overskredet ' : ''}${dShort(w.due)}</span>` : ''}</span>` : ''}
     </button>`; };
   const cols = WS.map(([k, l]) => { const xs = sorted(list.filter((w) => w.status === k));
     return `<section class="lcol ${col === k ? 'on' : ''}"><div class="lhead"><span>${l}</span><span class="muted">${xs.length}</span></div>${xs.map(card).join('') || '<p class="muted" style="font-size:13px;padding:8px 0">Ingen</p>'}</section>`; }).join('');
   v.innerHTML = head + `
-  <section class="kpis"><div class="kpi"><span class="cap">Nye ønsker</span><b>${list.filter((w) => w.status === 'ny').length}</b><span class="muted" style="color:var(--mid)">Venter på at nogen tager dem</span></div>
+  <section class="kpis"><div class="kpi"><span class="cap">Nye</span><b>${list.filter((w) => w.status === 'ny').length}</b><span class="muted" style="color:var(--mid)">Ønsker og brands, ingen har taget endnu</span></div>
     <div class="kpi"><span class="cap">I gang</span><b>${list.filter((w) => w.status === 'kontaktet' || w.status === 'dialog').length}</b><span class="muted" style="color:var(--mid)">Kontaktet eller i dialog</span></div>
     <div class="kpi"><span class="cap">Opfølgning overskredet</span><b style="${late.length ? 'color:#c2410c' : ''}">${late.length}</b><span class="muted" style="color:var(--mid)">Deadline er passeret</span></div>
     <div class="kpi"><span class="cap">Aftaler</span><b>${list.filter((w) => w.status === 'aftale').length}</b><span>Blev til samarbejder</span></div></section>
-  <section class="lfilter row"><select id="leadProfile" aria-label="Creator"><option value="">Alle creators</option>${S.profiles.filter((p) => p.kind !== 'Brand').map((p) => `<option value="${esc(p.id)}" ${pf === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select>
-    <input id="leadQ" type="search" placeholder="Søg brand, ansvarlig …" value="${esc(S.leadQ || '')}" aria-label="Søg"></section>
+  <section class="lfilter row"><select id="leadProfile" aria-label="Creator"><option value="">Alle creators</option><option value="_none" ${pf === '_none' ? 'selected' : ''}>Kun Limestudio (ingen creator)</option>${S.profiles.filter((p) => p.kind !== 'Brand').map((p) => `<option value="${esc(p.id)}" ${pf === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select>
+    <input id="leadQ" type="search" placeholder="Søg brand, kontakt, ansvarlig …" value="${esc(S.leadQ || '')}" aria-label="Søg"></section>
   <nav class="lpills row" aria-label="Status">${WS.map(([k, l]) => `<button type="button" class="pill ${col === k ? 'on' : ''}" data-wcol="${k}">${l} · ${list.filter((w) => w.status === k).length}</button>`).join('')}</nav>
   <div class="board">${cols}</div>
-  <p class="muted" style="font-size:13px">Klik på et brand for at sætte ansvarlig, næste skridt og deadline. Ønsker fra creatoren dukker op under "Nyt ønske". Creatoren kan se status og "Besked til creator" – aldrig de interne noter.</p>` + leadSheet();
+  <p class="muted" style="font-size:13px">Klik på et brand for at sætte ansvarlig, næste skridt og deadline. Ønsker fra creatoren dukker op under "Ny". Creatoren kan se status og "Besked til creator" – aldrig de interne noter.</p>` + leadSheet();
+}
+// Kontaktsektion: hvem vi skal skrive til hos brandet (kun Limestudio kan se den)
+const CF = [['name', 'Kontaktperson', 'text', 'Fx Mie Marie Ejdrup'], ['title', 'Titel', 'text', 'Fx CEO'], ['phone', 'Direkte telefon', 'tel', '+45 …'], ['phone_main', 'Hovednummer', 'tel', '+45 …'],
+  ['email', 'Mail', 'email', 'navn@brand.com'], ['web', 'Hjemmeside', 'url', 'https://…'], ['instagram', 'Instagram', 'text', 'https://instagram.com/… eller @brand'], ['address', 'Adresse', 'text', 'Gade, postnr. by']];
+const igUrl = (v) => (/^@?[\w.]+$/.test(v) ? 'https://instagram.com/' + v.replace(/^@/, '') : v);
+const webUrl = (v) => (/^https?:\/\//.test(v) ? v : 'https://' + v);
+function contactSection(w) {
+  const d = w.details || {}, tel = (v) => v.replace(/[^\d+]/g, '');
+  const acts = [d.phone && `<a class="cact" href="tel:${esc(tel(d.phone))}">Ring direkte</a>`, d.phone_main && `<a class="cact" href="tel:${esc(tel(d.phone_main))}">Ring hovednr.</a>`,
+    d.email && `<a class="cact" href="mailto:${esc(d.email)}">Skriv mail</a>`, d.web && `<a class="cact" href="${esc(webUrl(d.web))}" target="_blank" rel="noopener noreferrer">Hjemmeside ↗</a>`,
+    d.instagram && `<a class="cact" href="${esc(igUrl(d.instagram))}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>`].filter(Boolean).join('');
+  return `<fieldset class="csec"><legend class="cap">Kontakt hos brandet</legend>${acts ? `<div class="row" style="gap:6px">${acts}</div>` : ''}
+    <div class="cgrid">${CF.map(([k, l, t, ph]) => `<div class="field${k === 'address' || k === 'instagram' ? ' wide' : ''}"><label for="c_${k}">${l}</label><input id="c_${k}" name="c_${k}" type="${t === 'url' ? 'text' : t}" value="${esc(d[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></div>`).join('')}</div></fieldset>`;
 }
 function leadSheet() {
   const id = S.leadOpen; if (!id) return '';
-  const w = id === 'new' ? { id: 'new', brand: '', why: '', contact: '', status: 'ny', owner: '', next_step: '', due: '', note: '', reply: '', priority: 0, profile: S.leadProfile || (S.profiles.find((p) => p.kind !== 'Brand') || S.profiles[0] || {}).id, log: [] }
+  const w = id === 'new' ? { id: 'new', brand: '', why: '', contact: '', status: 'ny', owner: '', next_step: '', due: '', note: '', reply: '', priority: 0, profile: S.leadProfile && S.leadProfile !== '_none' ? S.leadProfile : '', details: {}, log: [] }
     : (S.wishes || []).find((x) => x.id === id);
   if (!w) return '';
   const isNew = w.id === 'new';
@@ -386,11 +401,12 @@ function leadSheet() {
     <div class="row" style="justify-content:space-between"><span class="cap">${isNew ? 'Nyt brand' : w.source === 'creator' ? 'Ønske fra creatoren' : 'Lagt ind af Limestudio'}</span><button type="button" class="ulink" data-wclose="1">Luk ×</button></div>
     <div class="field"><label for="sb">Brand</label><input id="sb" name="brand" value="${esc(w.brand)}" required maxlength="80"></div>
     <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="flex:1 1 160px"><label for="ss">Status</label><select id="ss" name="status">${WS.map(([k, l]) => `<option value="${k}" ${w.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-      <div class="field" style="flex:1 1 160px"><label for="sp">Creator</label><select id="sp" name="profile" ${isNew ? '' : 'disabled'}>${S.profiles.map((p) => `<option value="${esc(p.id)}" ${w.profile === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select></div></div>
+      <div class="field" style="flex:1 1 160px"><label for="sp">Creator</label><select id="sp" name="profile"><option value="">Ingen – Limestudio</option>${S.profiles.map((p) => `<option value="${esc(p.id)}" ${w.profile === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select></div></div>
     <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="flex:1 1 160px"><label for="so">Ansvarlig</label><input id="so" name="owner" list="team" value="${esc(w.owner || '')}" maxlength="60" placeholder="Hvem tager den?"><datalist id="team">${TEAM.map((t) => `<option value="${t}">`).join('')}</datalist></div>
       <div class="field" style="flex:1 1 160px"><label for="sd">Deadline</label><input id="sd" name="due" type="date" value="${esc(w.due || '')}"></div></div>
     <div class="field"><label for="sn">Næste skridt</label><input id="sn" name="next_step" value="${esc(w.next_step || '')}" maxlength="200" placeholder="Fx Find marketingansvarlig og send mediekit"></div>
-    <div class="field"><label for="sc">Kontakt eller link</label><input id="sc" name="contact" value="${esc(w.contact || '')}" maxlength="300" placeholder="Navn, mail, @instagram"></div>
+    ${contactSection(w)}
+    <div class="field"><label for="sc">Kontakt fra creatoren</label><input id="sc" name="contact" value="${esc(w.contact || '')}" maxlength="300" placeholder="Fx @brand eller et navn"></div>
     <div class="field"><label for="sw">Hvorfor (creatorens begrundelse)</label><textarea id="sw" name="why" rows="3" maxlength="1500">${esc(w.why || '')}</textarea></div>
     <div class="field"><label for="sr">Besked til creator <span style="text-transform:none;letter-spacing:0">(kan ses af creatoren)</span></label><textarea id="sr" name="reply" rows="2" maxlength="1000" placeholder="Fx Vi har skrevet til dem – venter på svar">${esc(w.reply || '')}</textarea></div>
     <div class="field"><label for="snote">Interne noter <span style="text-transform:none;letter-spacing:0">(kun Limestudio)</span></label><textarea id="snote" name="note" rows="5" maxlength="4000" placeholder="Kontaktpersoner, hvad der er sagt, priser …">${esc(w.note || '')}</textarea></div>
@@ -583,9 +599,10 @@ document.addEventListener('submit', async (e) => {
     return; }
   const ef = e.target.closest('form[data-wedit]');
   if (ef) { e.preventDefault(); const btn = ef.querySelector('button[type=submit]'); btn.disabled = true;
-    const b = { brand: ef.brand.value, status: ef.status.value, owner: ef.owner.value, due: ef.due.value, next_step: ef.next_step.value, contact: ef.contact.value, why: ef.why.value, reply: ef.reply.value, note: ef.note.value, priority: ef.priority.checked };
+    const b = { brand: ef.brand.value, status: ef.status.value, owner: ef.owner.value, due: ef.due.value, next_step: ef.next_step.value, contact: ef.contact.value, why: ef.why.value, reply: ef.reply.value, note: ef.note.value, priority: ef.priority.checked,
+      profile: ef.profile.value, details: Object.fromEntries(CF.map(([k]) => [k, ef['c_' + k].value])) };
     try { const id = ef.dataset.wedit;
-      if (id === 'new') { const w = await api('/wishes', { method: 'POST', body: { ...b, profile: ef.profile.value } });
+      if (id === 'new') { const w = await api('/wishes', { method: 'POST', body: b });
         const w2 = b.status !== 'ny' || b.reply ? await api('/wishes/' + encodeURIComponent(w.id), { method: 'PATCH', body: b }) : w; S.wishes = [w2, ...(S.wishes || [])]; S.leadCol = w2.status; }
       else { const w = await api('/wishes/' + encodeURIComponent(id), { method: 'PATCH', body: b }); S.wishes = S.wishes.map((x) => (x.id === id ? w : x)); S.leadCol = w.status; }
       S.leadOpen = null; toast('Gemt'); show(); } catch (err) { toast(err.message); btn.disabled = false; }
