@@ -343,11 +343,14 @@ function wishBlock(p) {
     ${S.wishes == null ? '<p class="muted">Henter …</p>' : mine.length ? `<div class="wlist">${mine.map(row).join('')}</div>` : `<p class="muted" style="font-size:14px">${me ? 'Du har ikke sendt nogen ønsker endnu.' : 'Ingen ønsker endnu.'}</p>`}
   </section>`;
 }
+// Rækker er standard; "Kort" (tavlen) kan vælges og huskes i browseren
+const leadView = () => { try { return localStorage.getItem('ls_lead_view') === 'cards' ? 'cards' : 'rows'; } catch { return 'rows'; } };
 function leadsView(v) {
   loadWishes();
   const all = S.wishes;
   const head = `<section class="head"><div class="stack"><span class="cap">Creators · brands vi rækker ud til</span><h1>Reach out</h1></div>
-    <div class="row"><button type="button" class="btn lime" data-wnew="1">+ Nyt brand</button><button type="button" class="btn" data-wreload="1">Hent igen</button></div></section>`;
+    <div class="row"><span class="seg" role="group" aria-label="Visning">${[['rows', 'Rækker'], ['cards', 'Kort']].map(([k, l]) => `<button type="button" class="${leadView() === k ? 'on' : ''}" data-wview="${k}">${l}</button>`).join('')}</span>
+      <button type="button" class="btn lime" data-wnew="1">+ Nyt brand</button><button type="button" class="btn" data-wreload="1">Hent igen</button></div></section>`;
   if (!all) { v.innerHTML = head + '<p class="muted">Henter …</p>' + leadSheet(); return; }
   const today = todayIso(), pf = S.leadProfile || '', q = (S.leadQ || '').toLowerCase();
   const pname = (id) => { const x = S.profiles.find((p) => p.id === id); return x ? nameOf(x) : null; };
@@ -357,7 +360,8 @@ function leadsView(v) {
   const list = all.filter((w) => (!pf || (pf === '_none' ? !pname(w.profile) : w.profile === pf)) && (!cf || dt(w).category === cf) && (!sf || dt(w).stage === sf)
     && (!q || [w.brand, w.why, w.owner, dt(w).name, dt(w).title, dt(w).email, w.next_step].join(' ').toLowerCase().includes(q)));
   const late = list.filter((w) => openLead(w) && w.due && w.due < today);
-  const col = S.leadCol || 'ny';
+  const rowsMode = leadView() === 'rows';
+  const col = S.leadCol || (rowsMode ? 'alle' : 'ny');
   const sorted = (xs) => xs.sort((a, b) => (b.priority - a.priority) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || String(b.created).localeCompare(String(a.created)));
   const card = (w) => { const over = openLead(w) && w.due && w.due < today;
     return `<button type="button" class="lcard ${over ? 'late' : ''}" data-wopen="${esc(w.id)}">
@@ -379,8 +383,8 @@ function leadsView(v) {
     ${cats.length ? `<select id="leadCat" aria-label="Kategori"><option value="">Alle kategorier</option>${cats.map((c) => `<option ${cf === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
     ${stages.length ? `<select id="leadStage" aria-label="Fase fra Notion"><option value="">Alle faser</option>${stages.map((c) => `<option ${sf === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
     <input id="leadQ" type="search" placeholder="Søg brand, kontakt, ansvarlig …" value="${esc(S.leadQ || '')}" aria-label="Søg"></section>
-  <nav class="lpills row" aria-label="Status">${WS.map(([k, l]) => `<button type="button" class="pill ${col === k ? 'on' : ''}" data-wcol="${k}">${l} · ${list.filter((w) => w.status === k).length}</button>`).join('')}</nav>
-  <div class="board">${cols}</div>
+  <nav class="lpills row ${rowsMode ? 'always' : ''}" aria-label="Status">${(rowsMode ? [['alle', 'Alle'], ...WS] : WS).map(([k, l]) => `<button type="button" class="pill ${col === k ? 'on' : ''}" data-wcol="${k}">${l} · ${k === 'alle' ? list.length : list.filter((w) => w.status === k).length}</button>`).join('')}</nav>
+  ${rowsMode ? leadRows(sorted(list.filter((w) => col === 'alle' || w.status === col)), pname, dt, today) : `<div class="board">${cols}</div>`}
   <p class="muted" style="font-size:13px">Klik på et brand for at sætte ansvarlig, næste skridt og deadline. Ønsker fra creatoren dukker op under "Ny". Creatoren kan se status og "Besked til creator" – aldrig de interne noter.</p>` + leadSheet();
 }
 // Kontaktsektion: hvem vi skal skrive til hos brandet (kun Limestudio kan se den)
@@ -396,6 +400,20 @@ function contactSection(w) {
     d.notion && `<a class="cact" href="${esc(d.notion)}" target="_blank" rel="noopener noreferrer">Notion ↗</a>`].filter(Boolean).join('');
   return `<fieldset class="csec"><legend class="cap">Kontakt hos brandet</legend>${acts ? `<div class="row" style="gap:6px">${acts}</div>` : ''}
     <div class="cgrid">${CF.map(([k, l, t, ph]) => `<div class="field${k === 'address' || k === 'instagram' ? ' wide' : ''}"><label for="c_${k}">${l}</label><input id="c_${k}" name="c_${k}" type="${t === 'url' ? 'text' : t}" value="${esc(d[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></div>`).join('')}</div></fieldset>`;
+}
+function leadRows(xs, pname, dt, today) {
+  if (!xs.length) return '<p class="empty">Ingen her.</p>';
+  const stTag = (w) => `<span class="tag ${w.status === 'aftale' ? 'on' : ''} ws-${w.status}">${esc(wsLabel(w.status))}</span>`;
+  return `<div class="ltable" role="table"><div class="ltr lth" role="row"><span>Brand og kontakt</span><span>Creator</span><span>Status</span><span>Kategori</span><span>Næste skridt</span><span>Deadline</span><span>Ansvarlig</span></div>
+    ${xs.map((w) => { const d = dt(w), over = openLead(w) && w.due && w.due < today;
+      return `<button type="button" class="ltr ${over ? 'late' : ''}" data-wopen="${esc(w.id)}" role="row">
+        <span class="lname"><span class="ln1">${w.priority ? '<span class="star">★</span> ' : ''}${esc(w.brand)}</span><span class="ln2">${esc([d.name, d.title].filter(Boolean).join(' · ') || d.email || (w.source === 'creator' ? 'Ønske fra creatoren' : '–'))}</span></span>
+        <span class="lcell muted">${esc((pname(w.profile) || 'Limestudio').split(' ')[0])}</span>
+        <span class="lcell">${stTag(w)}${d.stage && d.stage !== 'Not started' ? `<span class="lstage">${esc(d.stage)}</span>` : ''}</span>
+        <span class="lcell muted">${esc(d.category || '–')}</span>
+        <span class="lcell lnx">${esc(w.next_step || '–')}</span>
+        <span class="lcell ${over ? 'lred' : 'muted'}">${w.due ? dShort(w.due) : '–'}</span>
+        <span class="lcell">${w.owner ? `<span class="av sm" title="${esc(w.owner)}">${esc(w.owner.slice(0, 2).toUpperCase())}</span>` : '<span class="muted">–</span>'}</span></button>`; }).join('')}</div>`;
 }
 function leadSheet() {
   const id = S.leadOpen; if (!id) return '';
@@ -541,6 +559,7 @@ document.addEventListener('click', async (e) => {
   if (ds.wnew) { S.leadOpen = 'new'; return show(); }
   if (ds.wreload) { S.wishes = null; loadWishes(true); return show(); }
   if (ds.wcol) { S.leadCol = ds.wcol; return show(); }
+  if (ds.wview) { try { localStorage.setItem('ls_lead_view', ds.wview); } catch {} S.leadCol = null; return show(); }
   if (ds.wclose) { S.leadOpen = null; return show(); }
   if (ds.wopen) { S.leadOpen = ds.wopen; if (S.tab !== 'leads') { S.tab = 'leads'; renderChrome(); } return show(); }
   if (ds.wdel) { if (!confirm(admin() ? 'Slet brandet fra listen?' : 'Træk ønsket tilbage?')) return;
