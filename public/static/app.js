@@ -211,6 +211,7 @@ function planView(v, d) {
     v.innerHTML = `<div class="plan wide"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2><span class="muted" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span></div>
     <div class="ccards">${list.map(({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
         <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></span>
+        ${admin() && !c.visible ? '<span class="tag" style="border-color:#c2410c;color:#c2410c;align-self:flex-start">Skjult for creator</span>' : ''}
         <span class="muted" style="font-size:14px">${esc(c.title)}</span>
         <dl class="facts"><dt>Periode</dt><dd>${period(c)}</dd><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd>
           <dt>Næste</dt><dd>${m.nextItem ? `${esc(m.nextItem.text)} <span class="muted">· inden ${dShort(m.nextDue)}</span>` : m.all.length ? 'Alt er lavet' : 'Afventer aftale'}</dd></dl>
@@ -227,6 +228,7 @@ function planView(v, d) {
   let h = `<div class="plan"><button type="button" class="back" data-collab="">← Alle samarbejder</button>
   <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
     <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>`;
+  if (admin()) h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center"><div class="stack" style="gap:2px"><span class="cap">Kun admin</span><b>${c.visible ? 'Synlig for creatoren' : 'Skjult for creatoren'}</b><span class="muted" style="font-size:13px">${c.visible ? 'Creatoren kan se samarbejdet i sin portal.' : 'Kun du kan se samarbejdet. Slå det til, når creatoren må se det.'}</span></div><button type="button" class="btn ${c.visible ? '' : 'lime'}" data-cvis="${esc(c.key)}" data-on="${c.visible ? 0 : 1}">${c.visible ? 'Skjul for creator' : 'Gør synlig for creator'}</button></div></section>`;
   // Til Limestudio: karruseller, der venter på godkendelse
   if (admin()) { const wait = m.all.filter((x) => (revs[x.key] || {}).status === 'afventer');
     if (wait.length) h += `<section class="card warn"><h2>Venter på din godkendelse</h2>${wait.map((x) => check(x)).join('')}</section>`; }
@@ -556,6 +558,9 @@ document.addEventListener('click', async (e) => {
   if (ds.ldel) { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.ldel), { method: 'DELETE' }); S.up[S.cur].links = r.links; toast('Link fjernet'); return show(); }
   if (ds.fdel) { const [k, f] = ds.fdel.split('|'); if (!confirm('Slet filen?')) return; await api('/files/' + encodeURIComponent(S.cur) + '/c/' + encodeURIComponent(k) + '/' + encodeURIComponent(f), { method: 'DELETE' });
     S.up[S.cur].files = S.up[S.cur].files.filter((x) => !(x.task === k && x.f === f)); toast('Filen er slettet'); return show(); }
+  if (ds.cvis) { const on = ds.on === '1'; if (on && !confirm('Gør samarbejdet synligt for creatoren?')) return;
+    try { const r = await api('/plan-visible/' + encodeURIComponent(S.cur), { method: 'POST', body: { key: ds.cvis, on } }); S.data[S.cur].plan = r.plan; toast(on ? 'Synlig for creatoren' : 'Skjult for creatoren'); } catch (err) { toast(err.message); }
+    return show(); }
   if (ds.wnew) { S.leadOpen = 'new'; return show(); }
   if (ds.wreload) { S.wishes = null; loadWishes(true); return show(); }
   if (ds.wcol) { S.leadCol = ds.wcol; return show(); }

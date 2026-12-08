@@ -445,6 +445,16 @@ async function planDone(b, db, id) {
   return json({ done: await db.setDone(id, key, !!b.done) });
 }
 
+
+/* Synlighed pr. samarbejde: nye samarbejder er kun synlige for admin, til admin slår "Synlig for creator" til */
+const collabKey = (c) => String(c.brand || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + (c.from || '');
+async function planFor(db, id, isAdmin) {
+  const p = PLANS[id];
+  if (!p) return null;
+  const vis = (await db.getMeta('vis:' + id)) || {};
+  const collabs = (p.collabs || []).map((c) => { const k = collabKey(c); return { ...c, key: k, visible: k in vis ? !!vis[k] : c.creator === true }; });
+  return { ...p, collabs: isAdmin ? collabs : collabs.filter((c) => c.visible) };
+}
 /* Brand-ønsker ------------------------------------------------------ */
 const WISH_STATUS = ['ny', 'kontaktet', 'dialog', 'aftale', 'afvist'];
 const cut = (v, n) => String(v ?? '').trim().slice(0, n);
@@ -582,7 +592,7 @@ async function viewerApi(request, env, url, user) {
     const id = decodeURIComponent(m[1]);
     if (!allowed.has(id)) return json({ error: 'Ikke tilladt' }, 403);
     const d = await db.profileData(id);
-    if (d && user.sections.includes('plan')) { d.plan = PLANS[id] || null; d.done = (await db.getMeta('done:' + id)) || []; }
+    if (d && user.sections.includes('plan')) { d.plan = await planFor(db, id, false); d.done = (await db.getMeta('done:' + id)) || []; }
     return d ? json(d) : json({ error: 'Ikke fundet' }, 404);
   }
   return json({ error: 'Ikke tilladt' }, 403);
@@ -640,7 +650,8 @@ async function filesApi(request, env, url, session) {
   };
   let r;
   // Kontrakter (lægges ind af Limestudio, kan kun læses – og evt. underskrives)
-  const docOf = (file) => (PLANS[id].collabs || []).flatMap((c) => c.docs || []).find((d) => d.file === file);
+  const vplan = await planFor(db, id, isAdmin);
+  const docOf = (file) => (vplan.collabs || []).flatMap((c) => c.docs || []).find((d) => d.file === file);
   if ((r = rest.match(/^\/doc\/([^/]+)$/)) && method === 'GET') {
     const file = decodeURIComponent(r[1]);
     if (!docOf(file)) return json({ error: 'Ikke fundet' }, 404);
@@ -822,8 +833,14 @@ async function adminApi(request, env, url) {
     try { return json(await runSync(env)); } catch (e) { return json({ error: e.message }, 500); }
   }
   if (path === '/profiles' && method === 'GET') return json(await db.listProfiles());
+  if ((m = path.match(/^\/plan-visible\/([^/]+)$/)) && method === 'POST') {
+    const id = decodeURIComponent(m[1]);
+    if (!PLANS[id] || !(PLANS[id].collabs || []).some((c) => collabKey(c) === body.key)) return json({ error: 'Ukendt samarbejde' }, 400);
+    const vis = (await db.getMeta('vis:' + id)) || {}; vis[body.key] = !!body.on; await db.setMeta('vis:' + id, vis);
+    return json({ ok: true, plan: await planFor(db, id, true) });
+  }
   if ((m = path.match(/^\/profiles\/([^/]+)$/))) {
-    if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = PLANS[id] || null; d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
+    if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = await planFor(db, id, true); d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
     if (method === 'PATCH') { await db.updateProfile(decodeURIComponent(m[1]), body); return json({ ok: true }); }
   }
   if (path === '/shares' && method === 'GET') return json(await db.listShares(url.searchParams.get('profile')));
