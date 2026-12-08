@@ -1,7 +1,7 @@
 // Limestudio Portal – Cloudflare Worker
 // Henter Instagram-tal via Windsor.ai, gemmer dem i SQLite (Durable Object) og
 // serverer admin-portalen (kun med login) samt offentlige brand-links (/b/<token>).
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import FILES from './files.generated.js';
 import PLANS from './plans.js';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
@@ -9,7 +9,8 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 const serve = (file) => {
   const f = FILES[file];
   if (!f) return new Response('Ikke fundet', { status: 404 });
-  return new Response(f[0], { headers: { 'content-type': f[1], 'cache-control': file.startsWith('/static/') ? 'public, max-age=300' : 'no-store',
+  const body = f[2] === 'b64' ? Uint8Array.from(atob(f[0]), (c) => c.charCodeAt(0)) : f[0];
+  return new Response(body, { headers: { 'content-type': f[1], 'cache-control': file.startsWith('/static/') ? 'public, max-age=300' : 'no-store',
     'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' } });
 };
 
@@ -654,7 +655,14 @@ async function filesApi(request, env, url, session) {
     if (method === 'DELETE') { await env.FILES.delete(key); return json({ ok: true }); }
   }
   // Godkendelse af karruseller: Sarah sender billeder + tekst, Limestudio godkender eller beder om rettelser
-  if (rest === '/reviews' && method === 'GET') return json((await db.getMeta('reviews:' + id)) || {});
+  if (rest === '/reviews' && method === 'GET') {
+    // Engangsoprydning (8. dec. 2026): Saras test af Karrusel 1 fjernes, så Sarah starter på en ren kladde
+    if (id === '40831955249751371' && !(await db.getMeta('cleanup:testrev1'))) {
+      const all = (await db.getMeta('reviews:' + id)) || {}; delete all['2026-12-2']; await db.setMeta('reviews:' + id, all);
+      await db.setMeta('cleanup:testrev1', true);
+    }
+    return json((await db.getMeta('reviews:' + id)) || {});
+  }
   if ((r = rest.match(/^\/review\/([^/]+)$/)) && method === 'POST') {
     const task = decodeURIComponent(r[1]);
     if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
@@ -775,6 +783,16 @@ async function adminApi(request, env, url) {
 const page = (_env, _request, file) => serve(file);
 
 export { parseKursus };
+
+// Automatisk admin-login fra HOS Studio. Kun tilgængelig via service binding
+// (hos-intern: LSPORTAL_SSO, entrypoint "HosSSO"), aldrig fra internettet.
+// HOS Studio kalder den kun for brugere der er Lime Studio-admin i HOS Studio.
+export class HosSSO extends WorkerEntrypoint {
+  async adminSession() {
+    if (!this.env.SESSION_SECRET) return null;
+    return makeSession(this.env, 'admin');
+  }
+}
 
 export default {
   async fetch(request, env) {
