@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Brand-ønsker'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 // Portalen kan også køre inde i HOS Studio under /creator – alle API-kald og links skal have samme forstavelse
@@ -62,6 +62,7 @@ async function show() {
   const v = $('#view');
   if (S.tab === 'users') return usersView(v);
   if (S.tab === 'signups') return signupsView(v);
+  if (S.tab === 'leads') return leadsView(v);
   if (!S.profiles.length) {
     if (!admin()) { v.innerHTML = `<div class="stack"><span class="cap">Velkommen${S.me.name ? ', ' + esc(S.me.name.split(' ')[0]) : ''}</span><h1>Din profil er på vej</h1></div><p class="notice">Limestudio er ved at koble din Instagram på. Du får besked, når dine tal kan ses her.</p>`; return; }
     v.innerHTML = `<div class="stack"><span class="cap">Platform</span><h1>Ingen profiler endnu</h1></div>
@@ -153,7 +154,7 @@ function planView(v, d) {
   if (plan && S.rev[p.id] === undefined) { S.rev[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/reviews').then((x) => { S.rev[p.id] = x; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.rev[p.id] = {}; }); }
   const revs = S.rev[p.id] || {};
   const RS = { kladde: ['Kladde', ''], afventer: ['Til godkendelse', 'on'], godkendt: ['Godkendt', 'on'], rettelser: ['Rettelser', ''] };
-  if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>`; return; }
+  if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="plan wide"><div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>${wishBlock(p)}</div>`; return; }
   const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
   const first = S.me && S.me.role !== 'admin' && S.me.name ? esc(S.me.name.split(' ')[0]) : null;
   const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
@@ -215,6 +216,7 @@ function planView(v, d) {
           <dt>Næste</dt><dd>${m.nextItem ? `${esc(m.nextItem.text)} <span class="muted">· inden ${dShort(m.nextDue)}</span>` : m.all.length ? 'Alt er lavet' : 'Afventer aftale'}</dd></dl>
         ${m.all.length ? `<span class="row" style="gap:10px;align-items:center"><span style="flex:1">${bar(m.n, m.all.length)}</span><span class="muted" style="font-size:12px">${m.n}/${m.all.length}</span></span>` : ''}
       </span></button>`).join('')}</div>
+    ${wishBlock(p)}
     ${(plan.trips || []).length ? `<section class="stack" style="gap:6px;max-width:760px"><h2>Rejser</h2><div>${plan.trips.map(tripLine).join('')}</div></section>` : ''}
     <p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
     return;
@@ -304,6 +306,99 @@ async function shareView(v, d) {
       <span class="muted" style="font-size:13px">${x.level === 'kampagne' ? x.media_ids.length + ' stk. indhold · ' : ''}${exp ? 'Udløbet' : x.expires ? 'Udløber ' + day(x.expires) : 'Udløber aldrig'} · set ${x.views} gange</span>
       <div class="row" style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;gap:16px"><button type="button" data-copy="${esc(url)}" style="text-decoration:underline">Kopiér</button><a href="${esc(url)}" target="_blank" rel="noopener">Åbn</a><button type="button" data-del="${esc(x.token)}" style="text-decoration:underline">Luk adgang</button></div></div>`; }).join('') : '<p class="empty">Ingen delinger endnu.</p>'}
   </div><p class="muted" style="font-size:13px">Brands skal ikke logge ind. De ser kun det, du har valgt, og tallene opdateres automatisk.</p></aside></div>`;
+}
+
+
+/* ---------------- brand-ønsker ---------------- */
+// Creatoren foreslår brands; Limestudio rækker ud og styrer forløbet i "Brand-ønsker"
+const WS = [['ny', 'Nyt ønske', 'Modtaget'], ['kontaktet', 'Kontaktet', 'Vi har rakt ud'], ['dialog', 'I dialog', 'I dialog'], ['aftale', 'Aftale', 'Aftale på plads'], ['afvist', 'Ikke nu', 'Ikke lige nu']];
+const wsLabel = (st, forCreator) => { const x = WS.find(([k]) => k === st) || WS[0]; return forCreator ? x[2] : x[1]; };
+const TEAM = ['Sara', 'Ofelia', 'Tindra', 'Vigga'];
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const openLead = (w) => !['aftale', 'afvist'].includes(w.status);
+const linkify = (t) => { const u = String(t || '').trim(); if (/^https?:\/\/\S+$/.test(u)) return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40))}</a>`;
+  if (/^@[\w.]+$/.test(u)) return `<a href="https://instagram.com/${esc(u.slice(1))}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`; return esc(u); };
+function loadWishes(force) {
+  if (S.wishes && !force) return;
+  if (S.wishesLoading) return;
+  S.wishesLoading = true;
+  api('/wishes').then((x) => { S.wishes = x; }).catch(() => { S.wishes = S.wishes || []; }).finally(() => { S.wishesLoading = false; if (S.tab === 'plan' || S.tab === 'leads') show(); });
+}
+function wishBlock(p) {
+  loadWishes();
+  const mine = (S.wishes || []).filter((w) => w.profile === p.id);
+  const me = !admin();
+  const row = (w) => `<div class="wish"><div class="row" style="justify-content:space-between;gap:8px;align-items:baseline"><b class="wbrand">${esc(w.brand)}</b><span class="tag ${w.status === 'aftale' ? 'on' : ''} ws-${w.status}">${esc(wsLabel(w.status, me))}</span></div>
+      ${w.why ? `<p class="muted" style="font-size:14px;white-space:pre-line">${esc(w.why)}</p>` : ''}
+      ${w.contact ? `<span style="font-size:13px">Kontakt: ${linkify(w.contact)}</span>` : ''}
+      ${w.reply ? `<p class="rnote"><b>Limestudio:</b> ${esc(w.reply)}</p>` : ''}
+      <span class="row muted" style="font-size:12px;justify-content:space-between">Sendt ${day(w.created)}${me && w.mine && w.status === 'ny' ? `<button type="button" class="ulink" data-wdel="${esc(w.id)}">Træk tilbage</button>` : ''}${!me ? `<button type="button" class="ulink" data-wopen="${esc(w.id)}">Åbn i Brand-ønsker →</button>` : ''}</span></div>`;
+  return `<section class="card wishes" id="wishes"><div class="stack" style="gap:4px"><span class="cap">Brand-ønsker</span><h2>${me ? 'Hvem drømmer du om at arbejde med?' : 'Brands ' + esc(nameOf(p).split(' ')[0]) + ' gerne vil arbejde med'}</h2>
+      <p class="muted" style="font-size:14px">${me ? 'Skriv de brands, du gerne vil samarbejde med. Limestudio rækker ud, og du kan følge med her.' : 'Ønsker sendt fra creatoren. Styr dem under Brand-ønsker.'}</p></div>
+    ${me ? `<form class="wform" data-wishform="${esc(p.id)}">
+      <div class="field"><label for="wb">Brand</label><input id="wb" name="brand" required maxlength="80" placeholder="Fx Patagonia" autocomplete="off"></div>
+      <div class="field"><label for="ww">Hvorfor passer I sammen?</label><textarea id="ww" name="why" rows="3" maxlength="1500" placeholder="Fx: Jeg bruger deres jakker på alle mine ture, og mine følgere spørger tit til dem."></textarea></div>
+      <div class="field"><label for="wc">Kontakt eller link <span style="text-transform:none;letter-spacing:0">(hvis du har)</span></label><input id="wc" name="contact" maxlength="300" placeholder="Fx @brand, en mail eller et navn"></div>
+      <div><button type="submit" class="btn lime">Send ønske</button></div></form>` : ''}
+    ${S.wishes == null ? '<p class="muted">Henter …</p>' : mine.length ? `<div class="wlist">${mine.map(row).join('')}</div>` : `<p class="muted" style="font-size:14px">${me ? 'Du har ikke sendt nogen ønsker endnu.' : 'Ingen ønsker endnu.'}</p>`}
+  </section>`;
+}
+function leadsView(v) {
+  loadWishes();
+  const all = S.wishes;
+  const head = `<section class="head"><div class="stack"><span class="cap">Creators · pipeline</span><h1>Brand-ønsker</h1></div>
+    <div class="row"><button type="button" class="btn lime" data-wnew="1">+ Nyt brand</button><button type="button" class="btn" data-wreload="1">Hent igen</button></div></section>`;
+  if (!all) { v.innerHTML = head + '<p class="muted">Henter …</p>' + leadSheet(); return; }
+  const today = todayIso(), pf = S.leadProfile || '', q = (S.leadQ || '').toLowerCase();
+  const pname = (id) => { const x = S.profiles.find((p) => p.id === id); return x ? nameOf(x) : 'Ukendt profil'; };
+  const list = all.filter((w) => (!pf || w.profile === pf) && (!q || (w.brand + ' ' + (w.why || '') + ' ' + (w.owner || '')).toLowerCase().includes(q)));
+  const late = list.filter((w) => openLead(w) && w.due && w.due < today);
+  const col = S.leadCol || 'ny';
+  const sorted = (xs) => xs.sort((a, b) => (b.priority - a.priority) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || String(b.created).localeCompare(String(a.created)));
+  const card = (w) => { const over = openLead(w) && w.due && w.due < today;
+    return `<button type="button" class="lcard ${over ? 'late' : ''}" data-wopen="${esc(w.id)}">
+      <span class="row" style="justify-content:space-between;gap:6px;align-items:baseline"><b>${w.priority ? '<span class="star" title="Prioritet">★</span> ' : ''}${esc(w.brand)}</b>${w.owner ? `<span class="av sm" title="Ansvarlig: ${esc(w.owner)}">${esc(w.owner.slice(0, 2).toUpperCase())}</span>` : ''}</span>
+      <span class="muted lsub">${w.source === 'creator' ? 'Ønske fra ' : 'Til '}${esc(pname(w.profile).split(' ')[0])} · ${day(w.created)}</span>
+      ${w.why ? `<span class="lwhy">${esc(w.why)}</span>` : ''}
+      ${w.next_step || w.due ? `<span class="lnext">${w.next_step ? esc(w.next_step) : 'Næste skridt'}${w.due ? ` <span class="${over ? 'lred' : 'muted'}">· ${over ? 'overskredet ' : ''}${dShort(w.due)}</span>` : ''}</span>` : ''}
+    </button>`; };
+  const cols = WS.map(([k, l]) => { const xs = sorted(list.filter((w) => w.status === k));
+    return `<section class="lcol ${col === k ? 'on' : ''}"><div class="lhead"><span>${l}</span><span class="muted">${xs.length}</span></div>${xs.map(card).join('') || '<p class="muted" style="font-size:13px;padding:8px 0">Ingen</p>'}</section>`; }).join('');
+  v.innerHTML = head + `
+  <section class="kpis"><div class="kpi"><span class="cap">Nye ønsker</span><b>${list.filter((w) => w.status === 'ny').length}</b><span class="muted" style="color:var(--mid)">Venter på at nogen tager dem</span></div>
+    <div class="kpi"><span class="cap">I gang</span><b>${list.filter((w) => w.status === 'kontaktet' || w.status === 'dialog').length}</b><span class="muted" style="color:var(--mid)">Kontaktet eller i dialog</span></div>
+    <div class="kpi"><span class="cap">Opfølgning overskredet</span><b style="${late.length ? 'color:#c2410c' : ''}">${late.length}</b><span class="muted" style="color:var(--mid)">Deadline er passeret</span></div>
+    <div class="kpi"><span class="cap">Aftaler</span><b>${list.filter((w) => w.status === 'aftale').length}</b><span>Blev til samarbejder</span></div></section>
+  <section class="lfilter row"><select id="leadProfile" aria-label="Creator"><option value="">Alle creators</option>${S.profiles.filter((p) => p.kind !== 'Brand').map((p) => `<option value="${esc(p.id)}" ${pf === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select>
+    <input id="leadQ" type="search" placeholder="Søg brand, ansvarlig …" value="${esc(S.leadQ || '')}" aria-label="Søg"></section>
+  <nav class="lpills row" aria-label="Status">${WS.map(([k, l]) => `<button type="button" class="pill ${col === k ? 'on' : ''}" data-wcol="${k}">${l} · ${list.filter((w) => w.status === k).length}</button>`).join('')}</nav>
+  <div class="board">${cols}</div>
+  <p class="muted" style="font-size:13px">Klik på et brand for at sætte ansvarlig, næste skridt og deadline. Ønsker fra creatoren dukker op under "Nyt ønske". Creatoren kan se status og "Besked til creator" – aldrig de interne noter.</p>` + leadSheet();
+}
+function leadSheet() {
+  const id = S.leadOpen; if (!id) return '';
+  const w = id === 'new' ? { id: 'new', brand: '', why: '', contact: '', status: 'ny', owner: '', next_step: '', due: '', note: '', reply: '', priority: 0, profile: S.leadProfile || (S.profiles.find((p) => p.kind !== 'Brand') || S.profiles[0] || {}).id, log: [] }
+    : (S.wishes || []).find((x) => x.id === id);
+  if (!w) return '';
+  const isNew = w.id === 'new';
+  const actLabel = (a) => (a === 'oprettet' ? 'Oprettet' : 'Flyttet til ' + wsLabel(a).toLowerCase());
+  return `<div class="sheetbg" data-wclose="1"></div><aside class="sheet" role="dialog" aria-label="${esc(w.brand || 'Nyt brand')}"><form class="stack" style="gap:18px" data-wedit="${esc(w.id)}">
+    <div class="row" style="justify-content:space-between"><span class="cap">${isNew ? 'Nyt brand' : w.source === 'creator' ? 'Ønske fra creatoren' : 'Lagt ind af Limestudio'}</span><button type="button" class="ulink" data-wclose="1">Luk ×</button></div>
+    <div class="field"><label for="sb">Brand</label><input id="sb" name="brand" value="${esc(w.brand)}" required maxlength="80"></div>
+    <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="flex:1 1 160px"><label for="ss">Status</label><select id="ss" name="status">${WS.map(([k, l]) => `<option value="${k}" ${w.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field" style="flex:1 1 160px"><label for="sp">Creator</label><select id="sp" name="profile" ${isNew ? '' : 'disabled'}>${S.profiles.map((p) => `<option value="${esc(p.id)}" ${w.profile === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select></div></div>
+    <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="flex:1 1 160px"><label for="so">Ansvarlig</label><input id="so" name="owner" list="team" value="${esc(w.owner || '')}" maxlength="60" placeholder="Hvem tager den?"><datalist id="team">${TEAM.map((t) => `<option value="${t}">`).join('')}</datalist></div>
+      <div class="field" style="flex:1 1 160px"><label for="sd">Deadline</label><input id="sd" name="due" type="date" value="${esc(w.due || '')}"></div></div>
+    <div class="field"><label for="sn">Næste skridt</label><input id="sn" name="next_step" value="${esc(w.next_step || '')}" maxlength="200" placeholder="Fx Find marketingansvarlig og send mediekit"></div>
+    <div class="field"><label for="sc">Kontakt eller link</label><input id="sc" name="contact" value="${esc(w.contact || '')}" maxlength="300" placeholder="Navn, mail, @instagram"></div>
+    <div class="field"><label for="sw">Hvorfor (creatorens begrundelse)</label><textarea id="sw" name="why" rows="3" maxlength="1500">${esc(w.why || '')}</textarea></div>
+    <div class="field"><label for="sr">Besked til creator <span style="text-transform:none;letter-spacing:0">(kan ses af creatoren)</span></label><textarea id="sr" name="reply" rows="2" maxlength="1000" placeholder="Fx Vi har skrevet til dem – venter på svar">${esc(w.reply || '')}</textarea></div>
+    <div class="field"><label for="snote">Interne noter <span style="text-transform:none;letter-spacing:0">(kun Limestudio)</span></label><textarea id="snote" name="note" rows="5" maxlength="4000" placeholder="Kontaktpersoner, hvad der er sagt, priser …">${esc(w.note || '')}</textarea></div>
+    <label class="row" style="font-size:14px"><input type="checkbox" name="priority" ${w.priority ? 'checked' : ''}> Prioritet ★</label>
+    <div class="row" style="justify-content:space-between"><button type="submit" class="btn lime">${isNew ? 'Opret' : 'Gem'}</button>${isNew ? '' : `<button type="button" class="ulink" data-wdel="${esc(w.id)}">Slet</button>`}</div>
+    ${w.status === 'aftale' ? `<p class="notice" style="font-size:13px">Aftalen er på plads. Bed Claude lægge samarbejdet ind under Samarbejder, så creatoren får planen.</p>` : ''}
+    ${(w.log || []).length ? `<div class="stack" style="gap:4px"><span class="cap">Historik</span>${[...w.log].reverse().map((x) => `<span class="muted" style="font-size:13px">${day(x.at)} · ${esc(actLabel(x.act))} · ${esc(x.who)}</span>`).join('')}</div>` : ''}
+  </form></aside>`;
 }
 
 /* ---------------- brugere (kun admin) ---------------- */
@@ -417,6 +512,14 @@ document.addEventListener('click', async (e) => {
   if (ds.ldel) { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.ldel), { method: 'DELETE' }); S.up[S.cur].links = r.links; toast('Link fjernet'); return show(); }
   if (ds.udel) { const [k, f] = ds.udel.split('|'); if (!confirm('Slet filen?')) return; await api('/files/' + encodeURIComponent(S.cur) + '/c/' + encodeURIComponent(k) + '/' + encodeURIComponent(f), { method: 'DELETE' });
     S.up[S.cur].files = S.up[S.cur].files.filter((x) => !(x.task === k && x.f === f)); toast('Filen er slettet'); return show(); }
+  if (ds.wnew) { S.leadOpen = 'new'; return show(); }
+  if (ds.wreload) { S.wishes = null; loadWishes(true); return show(); }
+  if (ds.wcol) { S.leadCol = ds.wcol; return show(); }
+  if (ds.wclose) { S.leadOpen = null; return show(); }
+  if (ds.wopen) { S.leadOpen = ds.wopen; if (S.tab !== 'leads') { S.tab = 'leads'; renderChrome(); } return show(); }
+  if (ds.wdel) { if (!confirm(admin() ? 'Slet brandet fra listen?' : 'Træk ønsket tilbage?')) return;
+    try { await api('/wishes/' + encodeURIComponent(ds.wdel), { method: 'DELETE' }); S.wishes = S.wishes.filter((w) => w.id !== ds.wdel); S.leadOpen = null; toast(admin() ? 'Slettet' : 'Ønsket er trukket tilbage'); } catch (err) { toast(err.message); }
+    return show(); }
   if (ds.collab !== undefined) { S.collab = ds.collab === '' ? null : Number(ds.collab); window.scrollTo(0, 0); return show(); }
   if (ds.tab) { S.tab = ds.tab; renderChrome(); return show(); }
   if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
@@ -468,6 +571,20 @@ document.addEventListener('click', async (e) => {
   if (ev === 'drop' && e.dataTransfer.files.length) uploadFiles(d.dataset.up, [...e.dataTransfer.files], d.dataset.draft === '1');
 }));
 document.addEventListener('submit', async (e) => {
+  const wf = e.target.closest('form[data-wishform]');
+  if (wf) { e.preventDefault(); const btn = wf.querySelector('button[type=submit]'); btn.disabled = true;
+    try { const w = await api('/wishes', { method: 'POST', body: { profile: wf.dataset.wishform, brand: wf.brand.value, why: wf.why.value, contact: wf.contact.value } });
+      S.wishes = [w, ...(S.wishes || [])]; toast('Tak! Dit ønske er sendt til Limestudio'); show(); } catch (err) { toast(err.message); btn.disabled = false; }
+    return; }
+  const ef = e.target.closest('form[data-wedit]');
+  if (ef) { e.preventDefault(); const btn = ef.querySelector('button[type=submit]'); btn.disabled = true;
+    const b = { brand: ef.brand.value, status: ef.status.value, owner: ef.owner.value, due: ef.due.value, next_step: ef.next_step.value, contact: ef.contact.value, why: ef.why.value, reply: ef.reply.value, note: ef.note.value, priority: ef.priority.checked };
+    try { const id = ef.dataset.wedit;
+      if (id === 'new') { const w = await api('/wishes', { method: 'POST', body: { ...b, profile: ef.profile.value } });
+        const w2 = b.status !== 'ny' || b.reply ? await api('/wishes/' + encodeURIComponent(w.id), { method: 'PATCH', body: b }) : w; S.wishes = [w2, ...(S.wishes || [])]; S.leadCol = w2.status; }
+      else { const w = await api('/wishes/' + encodeURIComponent(id), { method: 'PATCH', body: b }); S.wishes = S.wishes.map((x) => (x.id === id ? w : x)); S.leadCol = w.status; }
+      S.leadOpen = null; toast('Gemt'); show(); } catch (err) { toast(err.message); btn.disabled = false; }
+    return; }
   const f = e.target.closest('form[data-sign]');
   if (!f) return;
   e.preventDefault();
@@ -489,8 +606,11 @@ document.addEventListener('change', (e) => {
   if (el.id === 'showRates' || el.id === 'kitRates') S.share.rates = el.checked;
   if (el.id === 'exp') S.share.expires = Number(el.value);
   if (el.id === 'lng') S.share.lang = el.value;
+  if (el.id === 'leadProfile') { S.leadProfile = el.value; show(); }
   if (el.id === 'kind') api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { kind: el.value } }).then(async () => { S.data = {}; S.profiles = await api('/profiles'); renderChrome(); toast('Gemt'); });
 });
-document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value; });
+document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value;
+  if (e.target.id === 'leadQ') { S.leadQ = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(() => { show(); const q = $('#leadQ'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.leadOpen) { S.leadOpen = null; show(); } });
 
 load().catch((e) => { if (e.message !== 'login') $('#view').innerHTML = `<p class="notice">Noget gik galt: ${esc(e.message)}</p>`; });
