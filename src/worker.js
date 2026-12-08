@@ -471,6 +471,29 @@ async function importLeads(env, db) {
         created: r.created || now, updated: now, log: [{ at: now, who: x.by, act: 'oprettet' }], details: cleanDetails(r.details) });
     }
     await db.setMeta('done:' + x.key, { at: now, n: rows.length });
+  }  // Engangs-opdateringer af eksisterende leads (fx svar fra et brand). Ligger i R2 under import/updates/, aldrig i git.
+  const ls = await env.FILES.list({ prefix: 'import/updates/' }).catch(() => ({ objects: [] }));
+  for (const o of ls.objects || []) {
+    if (await db.getMeta('done:' + o.key)) continue;
+    const obj = await env.FILES.get(o.key);
+    const rows = obj ? await obj.json().catch(() => []) : [];
+    const now = new Date().toISOString();
+    let n = 0;
+    for (const r of rows) {
+      let w = r.id && await db.getWish(r.id);
+      if (!w && r.create && r.brand) w = { id: cut(r.id, 40), profile: cut(r.profile, 40), brand: cut(r.brand, 80), why: '', contact: '', status: 'ny', owner: '', next_step: '', due: null, note: '', reply: '',
+        priority: false, source: 'limestudio', created_by: cut(r.by || 'Limestudio', 60), created: now, log: [], details: {} };
+      if (!w) continue;
+      if (WISH_STATUS.includes(r.status)) w.status = r.status;
+      if (r.next_step !== undefined) w.next_step = cut(r.next_step, 200);
+      if (r.due !== undefined) w.due = r.due || null;
+      if (r.note_add) w.note = cut(((w.note || '') + (w.note ? '\n\n' : '') + r.note_add), 4000);
+      if (r.details) w.details = { ...(w.details || {}), ...cleanDetails(r.details) };
+      w.updated = now;
+      w.log = [...(w.log || []), { at: now, who: cut(r.by || 'Limestudio', 60), act: cut(r.act || 'opdateret', 200) }];
+      await db.saveWish(w); n++;
+    }
+    await db.setMeta('done:' + o.key, { at: now, n });
   }
 }
 async function seedLeads(db) {
