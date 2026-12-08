@@ -185,7 +185,7 @@ function planView(v, d) {
       ${rv.status === 'godkendt' ? `<p class="rnote ok"><b>Godkendt.</b> ${admin() ? 'Sarah kan poste karrusellen.' : 'Du må poste karrusellen. Indsæt linket bagefter, så er opgaven klaret.'}</p>` : ''}
       ${rv.status === 'afventer' && !admin() ? `<p class="rnote">Sendt til godkendelse. Du får besked her, når Limestudio har set den.</p>` : ''}
       <div class="rstep"><b>1 · Billeder</b><span class="muted">I den rækkefølge, de skal vises</span></div>
-      <div class="rimgs">${imgs}${locked ? '' : `<button type="button" class="drop" data-up="${esc(x.key)}" data-draft="1"><b>+</b><span>Læg billeder ind</span><small>Klik eller træk filer hertil</small></button>`}</div>
+      <div class="rimgs">${imgs}${locked ? '' : `<label class="drop" data-up="${esc(x.key)}" data-draft="1"><input type="file" multiple accept="image/*" class="upin" data-upin="${esc(x.key)}"><b>+</b><span>Læg billeder ind</span><small>Tryk for at vælge fra kamerarullen</small></label>`}</div>
       <div class="rstep"><b>2 · Opslagstekst</b>${disc ? `<span class="muted">Start med ${esc(disc)} og tag ${esc(c.tag || '')}</span>` : ''}</div>
       <textarea rows="6" placeholder="${esc(disc ? disc + '\n\n' : '')}Skriv teksten til opslaget her …" ${locked ? 'readonly' : ''}>${esc(rv.caption || '')}</textarea>
       <div class="uacts" style="margin:0">${admin()
@@ -390,9 +390,11 @@ async function uploadFiles(task, files, draft) {
   let n = 0;
   for (const f of files.filter((x) => x.size <= 100 * 1048576)) {
     toast(`Uploader ${f.name} …`);
-    const r = await fetch(API + '/files/' + encodeURIComponent(id) + '/c/' + encodeURIComponent(task) + '?name=' + encodeURIComponent(f.name) + (draft ? '&kladde' : ''), { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast(j.error || 'Upload fejlede'); continue; }
+    let r, j = {};
+    try { const body = new Blob([await f.arrayBuffer()], { type: f.type || 'application/octet-stream' });
+      r = await fetch(API + '/files/' + encodeURIComponent(id) + '/c/' + encodeURIComponent(task) + '?name=' + encodeURIComponent(f.name || 'billede.jpg') + (draft ? '&kladde' : ''), { method: 'POST', headers: { 'content-type': body.type }, body });
+      j = await r.json().catch(() => ({})); } catch (err) { toast('Upload fejlede – tjek forbindelsen og prøv igen'); continue; }
+    if (!r.ok) { toast(j.error || `Upload fejlede (${r.status})`); continue; }
     n++; if (j.done) S.data[id].done = j.done;
   }
   S.up[id] = undefined;
@@ -403,8 +405,9 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
   if (!t) return;
   const ds = t.dataset;
-  if (ds.up) { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,video/*,.pdf,.zip';
-    inp.onchange = () => uploadFiles(ds.up, [...inp.files], ds.draft === '1'); inp.click(); return; }
+  if (ds.up) { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,video/*,.pdf,.zip'; inp.className = 'upin';
+    document.body.appendChild(inp); // iOS Safari: input skal ligge i siden, ellers kommer der ingen change-hændelse
+    inp.addEventListener('change', () => { const fs = [...inp.files]; inp.remove(); if (fs.length) uploadFiles(ds.up, fs, ds.draft === '1'); }); inp.click(); return; }
   if (ds.rev) { const [task, action] = ds.rev.split('|'); const box = t.closest('.rev'); const cap = box && box.querySelector('textarea');
     let note = ''; if (action === 'ret') { note = prompt('Hvad skal rettes? (Sarah kan se beskeden)') || ''; if (!note) return; }
     if (action === 'send' && !confirm('Send billeder og tekst til godkendelse hos Limestudio?')) return;
@@ -460,6 +463,8 @@ document.addEventListener('click', async (e) => {
   }
   if (t.id === 'kitLink') { S.tab = 'share'; S.share.level = 'mediekit'; S.share.rates = $('#kitRates') ? $('#kitRates').checked : S.share.rates; renderChrome(); return show(); }
 });
+document.addEventListener('change', (e) => { const i = e.target.closest && e.target.closest('input[data-upin]'); if (!i) return;
+  const fs = [...i.files]; i.value = ''; if (fs.length) uploadFiles(i.dataset.upin, fs, true); });
 ['dragover', 'dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => {
   const d = e.target.closest && e.target.closest('.drop');
   if (!d) return;

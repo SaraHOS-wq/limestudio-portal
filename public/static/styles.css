@@ -212,3 +212,6 @@ details summary::-webkit-details-marker{display:none}
 .rev .drop small{color:var(--mid);font-size:10px}
 .rev .drop:hover,.rev .drop.over{border-color:#000;background:#f0f9e6}
 .rev .btn[disabled]{cursor:not-allowed}
+
+.upin{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.rev .drop{position:relative}
