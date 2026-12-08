@@ -448,12 +448,31 @@ async function planDone(b, db, id) {
 /* Brand-ønsker ------------------------------------------------------ */
 const WISH_STATUS = ['ny', 'kontaktet', 'dialog', 'aftale', 'afvist'];
 const cut = (v, n) => String(v ?? '').trim().slice(0, n);
-const DETAIL_FIELDS = [['name', 100], ['title', 100], ['phone', 40], ['phone_main', 40], ['email', 160], ['address', 300], ['web', 300], ['instagram', 300]];
+const DETAIL_FIELDS = [['name', 100], ['title', 200], ['phone', 40], ['phone_main', 40], ['email', 160], ['address', 300], ['web', 300], ['instagram', 300],
+  ['category', 40], ['stage', 40], ['notion', 300]];
 const cleanDetails = (d) => Object.fromEntries(DETAIL_FIELDS.map(([k, n]) => [k, cut((d || {})[k], n)]).filter(([, v]) => v));
 // Engangs-indlæsning af kontakter, Sara har bedt om (kører én gang, når admin åbner Reach out)
 const SEED_LEADS = [{ key: 'seed:lead:cecilie-bahnsen', brand: 'Cecilie Bahnsen', contact: '',
   details: { name: 'Mie Marie Ejdrup', title: 'CEO', phone: '+45 5077 5191', phone_main: '+45 5353 3087', email: 'me@ceciliebahnsen.com',
     address: 'Vermundsgade 38C, 2100 København Ø, Danmark', web: 'https://ceciliebahnsen.com', instagram: 'https://instagram.com/ceciliebahnsen' } }];
+// Engangs-import fra R2 (import/<navn>.json), fx Sarahs partnerskaber fra Notion. Data ligger ikke i git.
+const LEAD_IMPORTS = [{ key: 'import/notion-partnerskaber-sarah.json', profile: '40831955249751371', by: 'Import fra Notion' }];
+async function importLeads(env, db) {
+  if (!env.FILES) return;
+  for (const x of LEAD_IMPORTS) {
+    if (await db.getMeta('done:' + x.key)) continue;
+    const obj = await env.FILES.get(x.key);
+    if (!obj) continue;
+    const rows = await obj.json().catch(() => []);
+    const now = new Date().toISOString();
+    for (const r of rows) {
+      await db.saveWish({ id: 'w_n' + String(r.nid || randomToken(10)).slice(0, 32), profile: x.profile, brand: cut(r.brand, 80), why: '', contact: '', status: WISH_STATUS.includes(r.status) ? r.status : 'ny',
+        owner: '', next_step: cut(r.next_step, 200), due: r.due || null, note: cut(r.note, 4000), reply: '', priority: !!r.priority, source: 'limestudio', created_by: x.by,
+        created: r.created || now, updated: now, log: [{ at: now, who: x.by, act: 'oprettet' }], details: cleanDetails(r.details) });
+    }
+    await db.setMeta('done:' + x.key, { at: now, n: rows.length });
+  }
+}
 async function seedLeads(db) {
   for (const x of SEED_LEADS) {
     if (await db.getMeta(x.key)) continue;
@@ -475,7 +494,7 @@ async function wishesApi(request, env, path, who) {
   const by = who.admin ? 'Limestudio' : (who.user.name || who.user.email);
   const now = new Date().toISOString();
   // Creatoren ser kun de ønsker, hun selv har sendt (ikke Limestudios egne leads)
-  if (path === '/wishes' && method === 'GET' && who.admin) await seedLeads(db);
+  if (path === '/wishes' && method === 'GET' && who.admin) { await seedLeads(db); await importLeads(env, db); }
   if (path === '/wishes' && method === 'GET') return json((await db.listWishes(allowed)).filter((w) => who.admin || w.source === 'creator').map(out));
   if (path === '/wishes' && method === 'POST') {
     const b = await request.json().catch(() => ({}));

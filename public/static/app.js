@@ -352,7 +352,10 @@ function leadsView(v) {
   const today = todayIso(), pf = S.leadProfile || '', q = (S.leadQ || '').toLowerCase();
   const pname = (id) => { const x = S.profiles.find((p) => p.id === id); return x ? nameOf(x) : null; };
   const dt = (w) => w.details || {};
-  const list = all.filter((w) => (!pf || (pf === '_none' ? !pname(w.profile) : w.profile === pf)) && (!q || [w.brand, w.why, w.owner, dt(w).name, dt(w).email].join(' ').toLowerCase().includes(q)));
+  const cats = [...new Set(all.map((w) => dt(w).category).filter(Boolean))].sort(), stages = [...new Set(all.map((w) => dt(w).stage).filter(Boolean))].sort();
+  const cf = S.leadCat || '', sf = S.leadStage || '';
+  const list = all.filter((w) => (!pf || (pf === '_none' ? !pname(w.profile) : w.profile === pf)) && (!cf || dt(w).category === cf) && (!sf || dt(w).stage === sf)
+    && (!q || [w.brand, w.why, w.owner, dt(w).name, dt(w).title, dt(w).email, w.next_step].join(' ').toLowerCase().includes(q)));
   const late = list.filter((w) => openLead(w) && w.due && w.due < today);
   const col = S.leadCol || 'ny';
   const sorted = (xs) => xs.sort((a, b) => (b.priority - a.priority) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || String(b.created).localeCompare(String(a.created)));
@@ -360,7 +363,8 @@ function leadsView(v) {
     return `<button type="button" class="lcard ${over ? 'late' : ''}" data-wopen="${esc(w.id)}">
       <span class="row" style="justify-content:space-between;gap:6px;align-items:baseline"><b>${w.priority ? '<span class="star" title="Prioritet">★</span> ' : ''}${esc(w.brand)}</b>${w.owner ? `<span class="av sm" title="Ansvarlig: ${esc(w.owner)}">${esc(w.owner.slice(0, 2).toUpperCase())}</span>` : ''}</span>
       <span class="muted lsub">${w.source === 'creator' ? 'Ønske fra ' + esc((pname(w.profile) || '').split(' ')[0]) : pname(w.profile) ? 'Til ' + esc(pname(w.profile).split(' ')[0]) : 'Limestudio'} · ${day(w.created)}</span>
-      ${dt(w).name ? `<span class="lcontact">${esc(dt(w).name)}${dt(w).title ? ' · ' + esc(dt(w).title) : ''}</span>` : ''}
+      ${dt(w).name ? `<span class="lcontact">${esc(dt(w).name)}${dt(w).title ? ' · ' + esc(dt(w).title.slice(0, 60)) : ''}</span>` : ''}
+      ${dt(w).category || dt(w).stage ? `<span class="row" style="gap:4px">${dt(w).category ? `<span class="tag">${esc(dt(w).category)}</span>` : ''}${dt(w).stage && dt(w).stage !== 'Not started' ? `<span class="tag stage">${esc(dt(w).stage)}</span>` : ''}</span>` : ''}
       ${w.why ? `<span class="lwhy">${esc(w.why)}</span>` : ''}
       ${w.next_step || w.due ? `<span class="lnext">${w.next_step ? esc(w.next_step) : 'Næste skridt'}${w.due ? ` <span class="${over ? 'lred' : 'muted'}">· ${over ? 'overskredet ' : ''}${dShort(w.due)}</span>` : ''}</span>` : ''}
     </button>`; };
@@ -372,6 +376,8 @@ function leadsView(v) {
     <div class="kpi"><span class="cap">Opfølgning overskredet</span><b style="${late.length ? 'color:#c2410c' : ''}">${late.length}</b><span class="muted" style="color:var(--mid)">Deadline er passeret</span></div>
     <div class="kpi"><span class="cap">Aftaler</span><b>${list.filter((w) => w.status === 'aftale').length}</b><span>Blev til samarbejder</span></div></section>
   <section class="lfilter row"><select id="leadProfile" aria-label="Creator"><option value="">Alle creators</option><option value="_none" ${pf === '_none' ? 'selected' : ''}>Kun Limestudio (ingen creator)</option>${S.profiles.filter((p) => p.kind !== 'Brand').map((p) => `<option value="${esc(p.id)}" ${pf === p.id ? 'selected' : ''}>${esc(nameOf(p))}</option>`).join('')}</select>
+    ${cats.length ? `<select id="leadCat" aria-label="Kategori"><option value="">Alle kategorier</option>${cats.map((c) => `<option ${cf === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
+    ${stages.length ? `<select id="leadStage" aria-label="Fase fra Notion"><option value="">Alle faser</option>${stages.map((c) => `<option ${sf === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
     <input id="leadQ" type="search" placeholder="Søg brand, kontakt, ansvarlig …" value="${esc(S.leadQ || '')}" aria-label="Søg"></section>
   <nav class="lpills row" aria-label="Status">${WS.map(([k, l]) => `<button type="button" class="pill ${col === k ? 'on' : ''}" data-wcol="${k}">${l} · ${list.filter((w) => w.status === k).length}</button>`).join('')}</nav>
   <div class="board">${cols}</div>
@@ -379,14 +385,15 @@ function leadsView(v) {
 }
 // Kontaktsektion: hvem vi skal skrive til hos brandet (kun Limestudio kan se den)
 const CF = [['name', 'Kontaktperson', 'text', 'Fx Mie Marie Ejdrup'], ['title', 'Titel', 'text', 'Fx CEO'], ['phone', 'Direkte telefon', 'tel', '+45 …'], ['phone_main', 'Hovednummer', 'tel', '+45 …'],
-  ['email', 'Mail', 'email', 'navn@brand.com'], ['web', 'Hjemmeside', 'url', 'https://…'], ['instagram', 'Instagram', 'text', 'https://instagram.com/… eller @brand'], ['address', 'Adresse', 'text', 'Gade, postnr. by']];
+  ['email', 'Mail', 'email', 'navn@brand.com'], ['web', 'Hjemmeside', 'url', 'https://…'], ['instagram', 'Instagram', 'text', 'https://instagram.com/… eller @brand'], ['address', 'Adresse', 'text', 'Gade, postnr. by'], ['category', 'Kategori', 'text', 'Fx Brand, Rejse & turisme']];
 const igUrl = (v) => (/^@?[\w.]+$/.test(v) ? 'https://instagram.com/' + v.replace(/^@/, '') : v);
 const webUrl = (v) => (/^https?:\/\//.test(v) ? v : 'https://' + v);
 function contactSection(w) {
   const d = w.details || {}, tel = (v) => v.replace(/[^\d+]/g, '');
   const acts = [d.phone && `<a class="cact" href="tel:${esc(tel(d.phone))}">Ring direkte</a>`, d.phone_main && `<a class="cact" href="tel:${esc(tel(d.phone_main))}">Ring hovednr.</a>`,
     d.email && `<a class="cact" href="mailto:${esc(d.email)}">Skriv mail</a>`, d.web && `<a class="cact" href="${esc(webUrl(d.web))}" target="_blank" rel="noopener noreferrer">Hjemmeside ↗</a>`,
-    d.instagram && `<a class="cact" href="${esc(igUrl(d.instagram))}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>`].filter(Boolean).join('');
+    d.instagram && `<a class="cact" href="${esc(igUrl(d.instagram))}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>`,
+    d.notion && `<a class="cact" href="${esc(d.notion)}" target="_blank" rel="noopener noreferrer">Notion ↗</a>`].filter(Boolean).join('');
   return `<fieldset class="csec"><legend class="cap">Kontakt hos brandet</legend>${acts ? `<div class="row" style="gap:6px">${acts}</div>` : ''}
     <div class="cgrid">${CF.map(([k, l, t, ph]) => `<div class="field${k === 'address' || k === 'instagram' ? ' wide' : ''}"><label for="c_${k}">${l}</label><input id="c_${k}" name="c_${k}" type="${t === 'url' ? 'text' : t}" value="${esc(d[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></div>`).join('')}</div></fieldset>`;
 }
@@ -600,7 +607,7 @@ document.addEventListener('submit', async (e) => {
   const ef = e.target.closest('form[data-wedit]');
   if (ef) { e.preventDefault(); const btn = ef.querySelector('button[type=submit]'); btn.disabled = true;
     const b = { brand: ef.brand.value, status: ef.status.value, owner: ef.owner.value, due: ef.due.value, next_step: ef.next_step.value, contact: ef.contact.value, why: ef.why.value, reply: ef.reply.value, note: ef.note.value, priority: ef.priority.checked,
-      profile: ef.profile.value, details: Object.fromEntries(CF.map(([k]) => [k, ef['c_' + k].value])) };
+      profile: ef.profile.value, details: { ...(((S.wishes || []).find((x) => x.id === ef.dataset.wedit) || {}).details || {}), ...Object.fromEntries(CF.map(([k]) => [k, ef['c_' + k].value])) } };
     try { const id = ef.dataset.wedit;
       if (id === 'new') { const w = await api('/wishes', { method: 'POST', body: b });
         const w2 = b.status !== 'ny' || b.reply ? await api('/wishes/' + encodeURIComponent(w.id), { method: 'PATCH', body: b }) : w; S.wishes = [w2, ...(S.wishes || [])]; S.leadCol = w2.status; }
@@ -629,6 +636,8 @@ document.addEventListener('change', (e) => {
   if (el.id === 'exp') S.share.expires = Number(el.value);
   if (el.id === 'lng') S.share.lang = el.value;
   if (el.id === 'leadProfile') { S.leadProfile = el.value; show(); }
+  if (el.id === 'leadCat') { S.leadCat = el.value; show(); }
+  if (el.id === 'leadStage') { S.leadStage = el.value; show(); }
   if (el.id === 'kind') api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { kind: el.value } }).then(async () => { S.data = {}; S.profiles = await api('/profiles'); renderChrome(); toast('Gemt'); });
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value;
