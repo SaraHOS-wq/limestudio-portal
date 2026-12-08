@@ -146,7 +146,7 @@ details summary{cursor:pointer;font-size:13px;letter-spacing:.06em;text-transfor
 details summary::-webkit-details-marker{display:none}
 .card details summary{text-decoration:underline;color:var(--mid)}
 .rules{padding:12px 0 0 18px;display:flex;flex-direction:column;gap:8px;font-size:14px}
-.bar{height:6px;background:var(--line);border-radius:999px;overflow:hidden}.bar span{display:block;height:100%;background:var(--lime)}
+.pgbar{height:6px;background:var(--line);border-radius:999px;overflow:hidden}.pgbar span{display:block;height:100%;background:var(--lime)}
 .months{border-top:1px solid #000}
 .mon{border-bottom:1px solid var(--line)}
 .mon>summary{display:grid;grid-template-columns:140px 1fr auto;gap:12px;align-items:center;padding:16px 0;font-size:15px;letter-spacing:0;text-transform:none}

@@ -201,7 +201,7 @@ function planView(v, d) {
       ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a><button type="button" class="ux" data-ldel="${esc(x.key)}" aria-label="Fjern link">×</button></span>` : ''}
       <span class="uacts"><button type="button" class="ubtn" data-up="${esc(x.key)}">+ Tilføj content</button><button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button></span></div>`; };
   const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>${content(x)}`;
-  const bar = (n, t) => `<div class="bar"><span style="width:${t ? Math.round((n / t) * 100) : 0}%"></span></div>`;
+  const bar = (n, t) => `<div class="pgbar"><span style="width:${t ? Math.round((n / t) * 100) : 0}%"></span></div>`;
   const period = (c) => `${span(c.from, c.to)} ${c.to.slice(0, 4)}`;
   const list = plan.collabs.map((c, i) => ({ c, i, m: model(c) })).sort((a, b) => a.c.from.localeCompare(b.c.from));
   const ci = S.collab;
