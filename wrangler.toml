@@ -17,6 +17,11 @@ class_name = "Store"
 tag = "v1"
 new_sqlite_classes = ["Store"]
 
+# Filer: kontrakter og Sarahs content-uploads (privat bucket, kun via portalen med login)
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "limestudio-portal-files"
+
 # Hent tal fra Windsor hver nat kl. 04:00 UTC (stories gemmes før de forsvinder)
 [triggers]
 crons = ["0 4 * * *", "0 16 * * *"]

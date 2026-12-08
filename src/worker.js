@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import FILES from './files.generated.js';
 import PLANS from './plans.js';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 const serve = (file) => {
   const f = FILES[file];
@@ -52,6 +53,10 @@ export class Store extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, profiles TEXT DEFAULT '[]', sections TEXT DEFAULT '["dashboard","profile"]',
       pass_hash TEXT, pass_salt TEXT, invite TEXT, invite_expires TEXT, active INTEGER DEFAULT 1, created TEXT, last_login TEXT)`);
+    // Brand-ønsker: creatoren foreslår brands, Limestudio rækker ud og styrer forløbet
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS wishes (
+      id TEXT PRIMARY KEY, profile TEXT, brand TEXT, why TEXT, contact TEXT, status TEXT DEFAULT 'ny', owner TEXT, next_step TEXT,
+      due TEXT, note TEXT, reply TEXT, priority INTEGER DEFAULT 0, source TEXT, created_by TEXT, created TEXT, updated TEXT, log TEXT DEFAULT '[]')`);
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
@@ -189,6 +194,21 @@ export class Store extends DurableObject {
     return true;
   }
   touchLogin(id) { this.q('UPDATE users SET last_login = ? WHERE id = ?', new Date().toISOString(), id); }
+
+  // ---- brand-ønsker
+  listWishes(profiles) {
+    const rows = profiles ? this.q(`SELECT * FROM wishes WHERE profile IN (${profiles.map(() => '?').join(',') || "''"}) ORDER BY created DESC`, ...profiles)
+      : this.q('SELECT * FROM wishes ORDER BY created DESC');
+    return rows.map((w) => ({ ...w, log: JSON.parse(w.log || '[]') }));
+  }
+  getWish(id) { const w = this.q('SELECT * FROM wishes WHERE id = ?', id)[0]; return w ? { ...w, log: JSON.parse(w.log || '[]') } : null; }
+  saveWish(w) {
+    this.q(`INSERT OR REPLACE INTO wishes (id, profile, brand, why, contact, status, owner, next_step, due, note, reply, priority, source, created_by, created, updated, log)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      w.id, w.profile, w.brand, w.why, w.contact, w.status, w.owner, w.next_step, w.due, w.note, w.reply, w.priority ? 1 : 0, w.source, w.created_by, w.created, w.updated, JSON.stringify(w.log || []));
+    return this.getWish(w.id);
+  }
+  deleteWish(id) { this.q('DELETE FROM wishes WHERE id = ?', id); }
 
   openShare(token) {
     const s = this.q('SELECT * FROM shares WHERE token = ?', token)[0];
@@ -422,11 +442,71 @@ async function planDone(b, db, id) {
   return json({ done: await db.setDone(id, key, !!b.done) });
 }
 
+/* Brand-ønsker ------------------------------------------------------ */
+const WISH_STATUS = ['ny', 'kontaktet', 'dialog', 'aftale', 'afvist'];
+const cut = (v, n) => String(v ?? '').trim().slice(0, n);
+// Det creatoren ser: ingen interne noter
+const wishForViewer = (w) => ({ id: w.id, profile: w.profile, brand: w.brand, why: w.why, contact: w.contact, status: w.status, reply: w.reply,
+  created: w.created, updated: w.updated, mine: w.source === 'creator' });
+async function wishesApi(request, env, path, who) {
+  // who: { admin: true } eller { user }
+  const db = store(env), method = request.method;
+  const allowed = who.admin ? null : who.user.profiles;
+  const ok = (profile) => who.admin || allowed.includes(profile);
+  const out = (w) => (who.admin ? w : wishForViewer(w));
+  const by = who.admin ? 'Limestudio' : (who.user.name || who.user.email);
+  const now = new Date().toISOString();
+  // Creatoren ser kun de ønsker, hun selv har sendt (ikke Limestudios egne leads)
+  if (path === '/wishes' && method === 'GET') return json((await db.listWishes(allowed)).filter((w) => who.admin || w.source === 'creator').map(out));
+  if (path === '/wishes' && method === 'POST') {
+    const b = await request.json().catch(() => ({}));
+    const profile = String(b.profile || '');
+    if (!profile || !ok(profile)) return json({ error: 'Ikke tilladt' }, 403);
+    const brand = cut(b.brand, 80);
+    if (!brand) return json({ error: 'Skriv navnet på brandet' }, 400);
+    if (!who.admin && (await db.listWishes([profile])).filter((w) => w.created_by === by && w.created > new Date(Date.now() - 864e5).toISOString()).length >= 30) return json({ error: 'Du har sendt mange ønsker i dag – prøv igen i morgen' }, 429);
+    const w = { id: 'w_' + randomToken(10), profile, brand, why: cut(b.why, 1500), contact: cut(b.contact, 300), status: 'ny', owner: who.admin ? cut(b.owner, 60) : '',
+      next_step: who.admin ? cut(b.next_step, 200) : '', due: who.admin && /^\d{4}-\d{2}-\d{2}$/.test(b.due || '') ? b.due : null, note: who.admin ? cut(b.note, 4000) : '', reply: '',
+      priority: !!b.priority, source: who.admin ? 'limestudio' : 'creator', created_by: by, created: now, updated: now, log: [{ at: now, who: by, act: 'oprettet' }] };
+    return json(out(await db.saveWish(w)));
+  }
+  const m = path.match(/^\/wishes\/([^/]+)$/);
+  if (!m) return null;
+  const w = await db.getWish(decodeURIComponent(m[1]));
+  if (!w || !ok(w.profile) || (!who.admin && w.source !== 'creator')) return json({ error: 'Ikke fundet' }, 404);
+  if (method === 'DELETE') {
+    // Creatoren kan trække sit eget ønske tilbage, så længe Limestudio ikke er gået i gang
+    if (!who.admin && !(w.source === 'creator' && w.created_by === by && w.status === 'ny')) return json({ error: 'Ønsket er allerede i gang – skriv til Limestudio' }, 403);
+    await db.deleteWish(w.id); return json({ ok: true });
+  }
+  if (method !== 'PATCH') return json({ error: 'Ikke tilladt' }, 405);
+  const b = await request.json().catch(() => ({}));
+  if (!who.admin) {
+    if (!(w.source === 'creator' && w.created_by === by && w.status === 'ny')) return json({ error: 'Ønsket er allerede i gang – skriv til Limestudio' }, 403);
+    if (b.brand !== undefined) w.brand = cut(b.brand, 80) || w.brand;
+    if (b.why !== undefined) w.why = cut(b.why, 1500);
+    if (b.contact !== undefined) w.contact = cut(b.contact, 300);
+  } else {
+    for (const [k, n] of [['brand', 80], ['why', 1500], ['contact', 300], ['owner', 60], ['next_step', 200], ['note', 4000], ['reply', 1000]]) if (b[k] !== undefined) w[k] = cut(b[k], n);
+    if (!w.brand) return json({ error: 'Brandet skal have et navn' }, 400);
+    if (b.due !== undefined) w.due = /^\d{4}-\d{2}-\d{2}$/.test(b.due || '') ? b.due : null;
+    if (b.priority !== undefined) w.priority = !!b.priority;
+    if (b.status !== undefined && WISH_STATUS.includes(b.status) && b.status !== w.status) { w.log = [...w.log, { at: now, who: by, act: b.status }].slice(-40); w.status = b.status; }
+  }
+  w.updated = now;
+  return json(out(await db.saveWish(w)));
+}
+
 async function viewerApi(request, env, url, user) {
   const db = store(env);
   const path = url.pathname.replace(/^\/api/, '');
   const allowed = new Set(user.profiles);
-  // Eneste ting en bruger må ændre: krydse egne opgaver af i "Samarbejder"
+  // Brand-ønsker: kræver adgang til "Samarbejder"
+  if (path.startsWith('/wishes')) {
+    if (!user.sections.includes('plan')) return json({ error: 'Ikke tilladt' }, 403);
+    return (await wishesApi(request, env, path, { user })) || json({ error: 'Ukendt' }, 404);
+  }
+  // Ellers er det eneste en bruger må ændre: krydse egne opgaver af i "Samarbejder"
   const dm = path.match(/^\/plan\/([^/]+)\/done$/);
   if (dm && request.method === 'POST' && allowed.has(decodeURIComponent(dm[1])) && user.sections.includes('plan')) return planDone(await request.json().catch(() => ({})), db, decodeURIComponent(dm[1]));
   if (request.method !== 'GET') return json({ error: 'Ikke tilladt' }, 403);
@@ -444,14 +524,188 @@ async function viewerApi(request, env, url, user) {
   return json({ error: 'Ikke tilladt' }, 403);
 }
 
+/* ------------------------------------------------------------------ */
+/* Filer: kontrakter og content-uploads (Cloudflare R2, binding FILES)  */
+/* ------------------------------------------------------------------ */
+const MAX_UPLOAD = 100 * 1024 * 1024; // Workers tager imod op til 100 MB pr. request
+const safeName = (n) => String(n || 'fil').normalize('NFC').replace(/[^\p{L}\p{N}._ -]+/gu, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'fil';
+// Underskrevet kopi: den originale PDF + en side med underskriftsbevis
+const DK = (iso) => new Date(iso).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const winAnsi = (t) => String(t).replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u20AC]/g, '?');
+async function signedPdf(bytes, title, sigs) {
+  const pdf = await PDFDocument.load(bytes);
+  const font = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const pg = pdf.addPage([595.28, 841.89]);
+  let y = 780;
+  const line = (t, o = {}) => { pg.drawText(winAnsi(t), { x: 56, y, size: o.size || 10, font: o.bold ? bold : font, color: o.grey ? rgb(0.4, 0.4, 0.4) : rgb(0, 0, 0) }); y -= o.gap || 16; };
+  line('LIMESTUDIO', { size: 9, bold: true, gap: 30 });
+  line('Underskriftsbevis', { size: 20, bold: true, gap: 26 });
+  line(title, { size: 12, gap: 30 });
+  for (const s of sigs) {
+    line(s.role === 'Limestudio' ? 'Limestudio / House of Share ApS' : 'Talent', { size: 9, bold: true, grey: true, gap: 16 });
+    line(`Underskrevet af: ${s.name}`, { bold: true });
+    line(`Login: ${s.email}`);
+    line(`Tidspunkt: ${DK(s.at)} (dansk tid)`);
+    line(`IP-adresse: ${s.ip || 'ukendt'}`);
+    line(`Enhed: ${s.ua.slice(0, 90)}`, { size: 8, grey: true, gap: 26 });
+  }
+  line('Dokumentets fingeraftryk (SHA-256 af den underskrevne PDF, uden denne side):', { size: 9, grey: true, gap: 13 });
+  line(sigs[0].sha256, { size: 8, gap: 26 });
+  line('Underskrevet elektronisk i Limestudio-portalen efter login. Hver part har skrevet sit fulde navn', { size: 9, grey: true, gap: 13 });
+  line('og bekræftet, at de har læst og accepterer aftalen.', { size: 9, grey: true });
+  return pdf.save();
+}
+
+async function filesApi(request, env, url, session) {
+  const m = url.pathname.match(/^\/api\/files\/([^/]+)(\/.*)?$/);
+  const id = decodeURIComponent(m[1]), rest = m[2] || '/';
+  const isAdmin = session.role === 'admin';
+  if (!isAdmin && !(session.user.profiles.includes(id) && session.user.sections.includes('plan'))) return json({ error: 'Ikke tilladt' }, 403);
+  if (!PLANS[id]) return json({ error: 'Ukendt profil' }, 404);
+  if (!env.FILES) return json({ error: 'Fil-lageret er ikke sat op endnu' }, 503);
+  const db = store(env), method = request.method;
+  const taskOk = (k) => /^[a-z0-9-]{3,40}$/.test(k);
+  const stream = (obj, name, inline) => {
+    if (!obj) return new Response('Ikke fundet', { status: 404 });
+    const h = new Headers({ 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex' });
+    obj.writeHttpMetadata(h);
+    const ct = h.get('content-type') || '';
+    const show = inline && /^(application\/pdf|image\/(jpeg|png|webp|gif|heic)|video\/(mp4|quicktime|webm))$/.test(ct);
+    h.set('content-disposition', `${show ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`);
+    return new Response(obj.body, { headers: h });
+  };
+  let r;
+  // Kontrakter (lægges ind af Limestudio, kan kun læses – og evt. underskrives)
+  const docOf = (file) => (PLANS[id].collabs || []).flatMap((c) => c.docs || []).find((d) => d.file === file);
+  if ((r = rest.match(/^\/doc\/([^/]+)$/)) && method === 'GET') {
+    const file = decodeURIComponent(r[1]);
+    if (!docOf(file)) return json({ error: 'Ikke fundet' }, 404);
+    if (url.searchParams.has('underskrevet')) { const o = await env.FILES.get(`p/${id}/docs/signed/${file}`); if (o) return stream(o, file.replace(/\.pdf$/i, '') + '-underskrevet.pdf', true); }
+    return stream(await env.FILES.get(`p/${id}/docs/${file}`), file, true);
+  }
+  if (rest === '/signatures' && method === 'GET') {
+    const out = {};
+    for (const d of (PLANS[id].collabs || []).flatMap((c) => c.docs || []).filter((d) => d.sign)) {
+      // Engangsoprydning (7. dec. 2026): fjern Saras testunderskrift "Test test"
+      if (!(await db.getMeta(`cleanup:testsig1:${id}:${d.file}`))) {
+        const all = (await db.getMeta(`sig:${id}:${d.file}`)) || [], keep = all.filter((x) => !/^test\s+test$/i.test(x.name || ''));
+        if (keep.length !== all.length) {
+          await db.setMeta(`sig:${id}:${d.file}`, keep);
+          if (!keep.length) await env.FILES.delete(`p/${id}/docs/signed/${d.file}`);
+          else { const o = await env.FILES.get(`p/${id}/docs/${d.file}`); if (o) await env.FILES.put(`p/${id}/docs/signed/${d.file}`, await signedPdf(new Uint8Array(await o.arrayBuffer()), d.name, keep), { httpMetadata: { contentType: 'application/pdf' } }); }
+        }
+        await db.setMeta(`cleanup:testsig1:${id}:${d.file}`, true);
+      }
+      out[d.file] = (await db.getMeta(`sig:${id}:${d.file}`)) || [];
+    }
+    return json(out);
+  }
+  if ((r = rest.match(/^\/sign\/([^/]+)$/)) && method === 'POST') {
+    const file = decodeURIComponent(r[1]), d = docOf(file);
+    if (!d || !d.sign) return json({ error: 'Dokumentet kan ikke underskrives her' }, 400);
+    const b = await request.json().catch(() => ({}));
+    const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (name.length < 4 || !b.accept) return json({ error: 'Skriv dit fulde navn og sæt flueben' }, 400);
+    const role = isAdmin ? 'Limestudio' : 'Talent';
+    const sigs = (await db.getMeta(`sig:${id}:${file}`)) || [];
+    if (sigs.some((x) => x.role === role)) return json({ error: 'Du har allerede underskrevet' }, 409);
+    const orig = await env.FILES.get(`p/${id}/docs/${file}`);
+    if (!orig) return json({ error: 'Dokumentet mangler' }, 404);
+    const bytes = new Uint8Array(await orig.arrayBuffer());
+    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    if (sigs.length && sigs[0].sha256 !== sha) return json({ error: 'Dokumentet er ændret siden første underskrift – kontakt Limestudio' }, 409);
+    sigs.push({ role, name, email: isAdmin ? String(env.ADMIN_EMAIL || '') : session.user.email, at: new Date().toISOString(),
+      ip: request.headers.get('cf-connecting-ip') || '', ua: (request.headers.get('user-agent') || '').slice(0, 200), sha256: sha });
+    await env.FILES.put(`p/${id}/docs/signed/${file}`, await signedPdf(bytes, d.name, sigs), { httpMetadata: { contentType: 'application/pdf' } });
+    await db.setMeta(`sig:${id}:${file}`, sigs);
+    return json({ ok: true, signatures: sigs });
+  }
+  // Liste over uploads + links pr. opgave
+  if (rest === '/uploads' && method === 'GET') {
+    const out = [];
+    let cursor;
+    do {
+      const l = await env.FILES.list({ prefix: `p/${id}/c/`, cursor, include: ['customMetadata', 'httpMetadata'] });
+      for (const o of l.objects) { const [, , , task, f] = o.key.split('/'); out.push({ task, f, name: (o.customMetadata && o.customMetadata.name) || f, size: o.size, at: o.uploaded, by: o.customMetadata && o.customMetadata.by }); }
+      cursor = l.truncated ? l.cursor : null;
+    } while (cursor);
+    return json({ files: out, links: (await db.getMeta('links:' + id)) || {} });
+  }
+  // Upload af én fil (rå body) til en opgave – opgaven krydses af
+  if ((r = rest.match(/^\/c\/([^/]+)$/)) && method === 'POST') {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const len = Number(request.headers.get('content-length') || 0);
+    if (!len) return json({ error: 'Tom fil' }, 400);
+    if (len > MAX_UPLOAD) return json({ error: 'Filen er for stor (max 100 MB). Del den som link i stedet.' }, 413);
+    const name = safeName(url.searchParams.get('name'));
+    const f = `${Date.now().toString(36)}-${randomToken(4)}-${name}`;
+    await env.FILES.put(`p/${id}/c/${task}/${f}`, request.body, { httpMetadata: { contentType: request.headers.get('content-type') || 'application/octet-stream' },
+      customMetadata: { name, by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) } });
+    // Karrusel-billeder til godkendelse krydser ikke opgaven af – det sker først, når opslaget er postet
+    const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
+    return json({ ok: true, f, done });
+  }
+  if ((r = rest.match(/^\/c\/([^/]+)\/([^/]+)$/))) {
+    const task = decodeURIComponent(r[1]), f = decodeURIComponent(r[2]);
+    if (!taskOk(task) || f.includes('/')) return json({ error: 'Ugyldig' }, 400);
+    const key = `p/${id}/c/${task}/${f}`;
+    if (method === 'GET') { const o = await env.FILES.get(key); return stream(o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
+    if (method === 'DELETE') { await env.FILES.delete(key); return json({ ok: true }); }
+  }
+  // Godkendelse af karruseller: Sarah sender billeder + tekst, Limestudio godkender eller beder om rettelser
+  if (rest === '/reviews' && method === 'GET') return json((await db.getMeta('reviews:' + id)) || {});
+  if ((r = rest.match(/^\/review\/([^/]+)$/)) && method === 'POST') {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const b = await request.json().catch(() => ({}));
+    const all = (await db.getMeta('reviews:' + id)) || {};
+    const cur = all[task] || { status: 'kladde', caption: '', log: [] };
+    const who = isAdmin ? 'Limestudio' : (session.user.name || session.user.email), at = new Date().toISOString();
+    const act = String(b.action || '');
+    if (act === 'gem' || act === 'send') {
+      if (isAdmin && act === 'send') return json({ error: 'Kun talentet sender til godkendelse' }, 400);
+      cur.caption = String(b.caption || '').slice(0, 2200);
+      if (act === 'send') { if (!cur.caption.trim()) return json({ error: 'Skriv opslagsteksten først' }, 400); cur.status = 'afventer'; cur.note = ''; }
+    } else if (act === 'godkend' || act === 'ret') {
+      if (!isAdmin) return json({ error: 'Kun Limestudio kan godkende' }, 403);
+      cur.status = act === 'godkend' ? 'godkendt' : 'rettelser';
+      cur.note = String(b.note || '').slice(0, 1000);
+    } else return json({ error: 'Ukendt handling' }, 400);
+    cur.log = [...(cur.log || []), { act, who, at }].slice(-30);
+    cur.at = at;
+    all[task] = cur;
+    await db.setMeta('reviews:' + id, all);
+    return json(all);
+  }
+  // Link til det færdige opslag (fx Instagram) – opgaven krydses af
+  if ((r = rest.match(/^\/link\/([^/]+)$/)) && (method === 'POST' || method === 'DELETE')) {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const links = (await db.getMeta('links:' + id)) || {};
+    if (method === 'DELETE') delete links[task];
+    else {
+      const b = await request.json().catch(() => ({}));
+      let u; try { u = new URL(String(b.url || '').trim()); } catch { return json({ error: 'Ugyldigt link' }, 400); }
+      if (!/^https?:$/.test(u.protocol)) return json({ error: 'Ugyldigt link' }, 400);
+      links[task] = u.toString().slice(0, 500);
+      await db.setDone(id, task, true);
+    }
+    await db.setMeta('links:' + id, links);
+    return json({ links, done: (await db.getMeta('done:' + id)) || [] });
+  }
+  return json({ error: 'Ukendt' }, 404);
+}
+
 async function adminApi(request, env, url) {
   const db = store(env);
   const path = url.pathname.replace(/^\/api/, '');
   const method = request.method;
+  if (path.startsWith('/wishes')) { const r = await wishesApi(request, env, path, { admin: true }); if (r) return r; }
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
-  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'signups', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
+  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'leads', 'signups', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
   const SECTIONS = ['dashboard', 'profile', 'plan', 'kit'];
   const cleanUser = (b) => ({ profiles: Array.isArray(b.profiles) ? b.profiles.map(String) : undefined,
@@ -571,6 +825,7 @@ export default {
       if (p.startsWith('/api/')) return json({ error: 'Log ind' }, 401);
       return Response.redirect(`${url.origin}/login`, 302);
     }
+    if (p.startsWith('/api/files/')) return filesApi(request, env, url, session);
     if (p.startsWith('/api/')) return session.role === 'admin' ? adminApi(request, env, url) : viewerApi(request, env, url, session.user);
     // Hold brugeren logget ind: hver gang portalen åbnes, forlænges login med 90 dage
     const res = await page(env, request, '/index.html');
