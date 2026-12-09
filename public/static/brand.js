@@ -66,32 +66,32 @@ function render() {
   if (D.level === 'kampagne') {
     const s = totals(all);
     const avg = all.length ? all.reduce((x, m) => x + (er(m) || 0), 0) / all.length : null;
-    view.innerHTML = head + `<section class="kpis">${kpi(t('Rækkevidde'), fmt(s.reach), t('Samlet for kampagnen'))}${kpi(t('Visninger'), fmt(s.views))}${kpi(t('Interaktioner'), fmt(s.inter))}${kpi(t('Gemt og delt'), fmt(s.saved + s.shares))}${kpi(t('Engagement'), pct(avg), t('Gns. af rækkevidden'))}</section>
+    view.innerHTML = head + offer() + `<section class="kpis">${kpi(t('Rækkevidde'), fmt(s.reach), t('Samlet for kampagnen'))}${kpi(t('Visninger'), fmt(s.views))}${kpi(t('Interaktioner'), fmt(s.inter))}${kpi(t('Gemt og delt'), fmt(s.saved + s.shares))}${kpi(t('Engagement'), pct(avg), t('Gns. af rækkevidden'))}</section>
       <section class="stack" style="gap:14px"><div class="head"><h2>${t('Kampagnens indhold')} <span class="muted" style="font-size:14px">· ${all.length}</span></h2></div>${contentTable(all)}</section>
-      ${all.some((m) => m.kind === 'media') ? `<section class="stack" style="gap:12px"><h2>${t('Opslag')}</h2>${grid(all.filter((m) => m.kind === 'media'))}</section>` : ''}${offer()}`;
+      ${all.some((m) => m.kind === 'media') ? `<section class="stack" style="gap:12px"><h2>${t('Opslag')}</h2>${grid(all.filter((m) => m.kind === 'media'))}</section>` : ''}`;
     return;
   }
   if (D.level === 'mediekit') {
     const s = sums(D.daily, 30);
     const top = [...(D.media || [])].sort((a, b) => (b.reach || 0) - (a.reach || 0)).slice(0, 6).map((m) => ({ ...m, kind: 'media', when: m.ts || m.date }));
     view.innerHTML = `<section class="head"><div class="stack" style="gap:10px"><span class="cap">${t('Mediekit · live tal')}</span><h1>${name}</h1>
-        <span class="muted">@${esc(p.username)}</span><p style="max-width:60ch;white-space:pre-line;font-size:17px">${esc(unent(p.bio || ''))}</p></div></section>
+        <span class="muted">@${esc(p.username)}</span><p style="max-width:60ch;white-space:pre-line;font-size:17px">${esc(unent(p.bio || ''))}</p></div></section>${offer()}
       <section class="kpis">${kpi(t('Følgere'), fmt(p.followers), `+${fmt(s.newf)} ${t('på 30 dage')}`)}${kpi(t('Rækkevidde 30 dage'), fmt(s.reach))}${kpi(t('Visninger 30 dage'), fmt(s.views))}${kpi(t('Interaktioner 30 dage'), fmt(s.interactions))}</section>
       <section class="split"><div class="big stack" style="gap:12px"><h2>${t('Publikum')}</h2>${audience(D.audience)}</div>
         ${D.rates && D.rates.length ? `<div class="side stack" style="gap:12px"><h2>${t('Priser')}</h2><div class="list" style="border-top:1px solid #000">${D.rates.filter((r) => r.price).map((r) => `<div><span>${esc(r.label)}</span><span class="num">${esc(r.price)}</span></div>`).join('')}</div></div>` : ''}</section>
-      <section class="stack" style="gap:12px"><h2>${t('Udvalgt indhold')}</h2>${grid(top)}</section>${offer()}
+      <section class="stack" style="gap:12px"><h2>${t('Udvalgt indhold')}</h2>${grid(top)}</section>
       <section class="row" style="justify-content:space-between;border-top:1px solid #000;padding-top:18px"><span class="cap">${t('Samarbejde')}</span><a class="btn lime" href="mailto:sd@limestudio.dk?subject=${encodeURIComponent((lang() === 'en' ? 'Collaboration with ' : 'Samarbejde med ') + (p.name || p.username))}">${t('Kontakt Limestudio')}</a></section>`;
     return;
   }
   // Hele profilen
   const s = sums(D.daily, 30);
   const media = (D.media || []).map((m) => ({ ...m, kind: 'media', when: m.ts || m.date }));
-  view.innerHTML = head + `<section class="kpis">${kpi(t('Følgere'), fmt(p.followers), `+${fmt(s.newf)} ${t('på 30 dage')}`)}${kpi(t('Rækkevidde 30 dage'), fmt(s.reach))}${kpi(t('Visninger 30 dage'), fmt(s.views))}${kpi(t('Interaktioner 30 dage'), fmt(s.interactions))}</section>
+  view.innerHTML = head + offer() + `<section class="kpis">${kpi(t('Følgere'), fmt(p.followers), `+${fmt(s.newf)} ${t('på 30 dage')}`)}${kpi(t('Rækkevidde 30 dage'), fmt(s.reach))}${kpi(t('Visninger 30 dage'), fmt(s.views))}${kpi(t('Interaktioner 30 dage'), fmt(s.interactions))}</section>
     <section class="stack" style="gap:16px"><h2>${t('Profil')}</h2>${rings(D.stories || [])}${grid(media.slice(0, shownGrid))}
       ${media.length > shownGrid ? `<div><button type="button" class="btn" data-more="1">${t('Vis flere')} (${media.length - shownGrid})</button></div>` : ''}
       <p class="muted" style="font-size:13px">${t('Hold musen over et opslag for at se tallene.')}</p></section>
     <section class="split"><div class="big stack" style="gap:12px"><h2>${t('Følgere')}</h2>${chart(followerSeries(D.daily, p.followers, 30))}</div><div class="side stack" style="gap:14px"><h2>${t('Publikum')}</h2>${audience(D.audience)}</div></section>
-    <section class="stack" style="gap:14px"><div class="head"><h2>${t('Alt indhold')} <span class="muted" style="font-size:14px">· ${shown.length}</span></h2>${filters()}</div>${contentTable(shown)}</section>${offer()}`;
+    <section class="stack" style="gap:14px"><div class="head"><h2>${t('Alt indhold')} <span class="muted" style="font-size:14px">· ${shown.length}</span></h2>${filters()}</div>${contentTable(shown)}</section>`;
 }
 
 document.addEventListener('click', (e) => {
