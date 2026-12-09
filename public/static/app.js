@@ -2,7 +2,7 @@
 const { esc, unent, fmt, pct, day, kindOf, items, followerSeries, sums, chart, audience, contentTable, grid, rings, er } = window.LS;
 const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
-  share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null } };
+  share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null, rateRows: null, deal: null, editing: null } };
 
 const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
@@ -282,35 +282,119 @@ function kit(v, d) {
   <section class="stack" style="gap:12px"><h2>Udvalgt indhold <span class="muted" style="font-size:14px">· de 3 med størst rækkevidde</span></h2>${grid(top.map((m) => ({ ...m, kind: 'media', when: m.ts || m.date })))}</section>`;
 }
 
+/* ---------------- del med brand: priser + content-aftale ---------------- */
+const CONTENT_TYPES = ['Instagram-karrusel', 'Instagram story-serie', 'Instagram reel', 'Instagram-opslag', 'TikTok-video', 'Brugsrettigheder (organisk)', 'Whitelisting / annoncer', 'Event / deltagelse', 'Produktion af content (uden opslag)'];
+const DEAL_ST = [['udkast', 'Udkast'], ['sendt', 'Sendt til brand'], ['forhandling', 'Forhandling'], ['accepteret', 'Accepteret'], ['afvist', 'Afvist']];
+const EUR_DKK = 7.46;
+const blankDeal = () => ({ lines: [], currency: 'DKK', package: null, status: 'udkast', note: '', terms: '', show: false });
+const money = (n, cur) => (n === null || n === undefined || n === '' || isNaN(n) ? '–' : cur === 'EUR' ? '€' + Number(n).toLocaleString('da-DK', { maximumFractionDigits: 2 }) : Number(n).toLocaleString('da-DK', { maximumFractionDigits: 2 }) + ' kr.');
+const toNum = (v) => { const t = String(v ?? '').trim(); if (!t) return null; const n = Number(t.replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isFinite(n) ? n : null; };
+// Find mediekittets pris til en content-type: { n, cur, raw } eller null
+function ratePrice(rows, type) {
+  const t = String(type || '').toLowerCase();
+  const key = /karrusel|carousel/.test(t) ? /karrusel|carousel/ : /stor/.test(t) ? /stor/ : /reel/.test(t) ? /reel/ : /tiktok/.test(t) ? /tiktok/ : /opslag|post/.test(t) ? /opslag|post/ : null;
+  if (!key) return null;
+  let r = (rows || []).find((x) => key.test(String(x.label).toLowerCase()) && toNum(x.price) !== null);
+  if (!r && /karrusel|carousel/.test(t)) r = (rows || []).find((x) => /opslag|post/.test(String(x.label).toLowerCase()) && toNum(x.price) !== null);
+  return r ? { n: toNum(r.price), cur: /eur|€/i.test(r.price) ? 'EUR' : 'DKK', raw: r.price } : null;
+}
+const inCur = (rp, cur) => (!rp ? null : rp.cur === cur ? rp.n : cur === 'EUR' ? Math.round(rp.n / EUR_DKK / 50) * 50 : Math.round(rp.n * EUR_DKK / 100) * 100);
+const dealSum = (d) => (d.lines || []).reduce((x, l) => x + (toNum(l.price) || 0) * (Number(l.qty) || 1), 0);
+function dealSummary(d) {
+  if (!d || !(d.lines || []).length) return '';
+  const what = d.lines.map((l) => `${l.qty} × ${l.type}`).join(' + ');
+  const price = d.package !== null && d.package !== undefined && d.package !== '' ? d.package : dealSum(d);
+  return `${what} · ${money(price, d.currency)} · ${(DEAL_ST.find(([k]) => k === d.status) || DEAL_ST[0])[1]}${d.show ? ' · vises for brandet' : ''}`;
+}
+// Læs formularens felter ind i S.share (uden at tegne siden igen)
+function readShareForm() {
+  const sh = S.share; const b = $('#brand'); if (!b) return;
+  sh.brand = b.value;
+  if ($('#exp')) sh.expires = Number($('#exp').value);
+  if ($('[data-rl]')) sh.rateRows = [...document.querySelectorAll('[data-rl]')].map((el) => ({ label: el.value, price: document.querySelector(`[data-rp="${el.dataset.rl}"]`).value }));
+  const d = sh.deal; if (!d || !$('#dcur')) return;
+  d.currency = $('#dcur').value; d.package = toNum($('#dpack').value); d.status = $('#dst').value; d.note = $('#dnote').value; d.terms = $('#dterms').value; d.show = $('#dshow').checked;
+  d.lines = [...document.querySelectorAll('[data-dl]')].map((row) => ({ type: row.querySelector('[data-dt]').value, qty: Number(row.querySelector('[data-dq]').value) || 1, price: toNum(row.querySelector('[data-dp]').value) }));
+}
+function dealTotals() {
+  const d = S.share.deal; const box = $('#dtot'); if (!d || !box) return;
+  const sum = dealSum(d); const pk = d.package;
+  document.querySelectorAll('[data-dl]').forEach((row, i) => { const l = d.lines[i]; const c = row.querySelector('[data-dsum]'); if (c && l) c.textContent = l.price === null ? '–' : money(l.price * l.qty, d.currency); });
+  const final = pk !== null ? pk : sum;
+  const disc = pk !== null && sum > 0 ? sum - pk : 0;
+  box.innerHTML = `<div><span>Listepris (${d.lines.reduce((x, l) => x + l.qty, 0)} stk.)</span><span class="num">${money(sum, d.currency)}</span></div>
+    ${pk !== null ? `<div><span>Rabat</span><span class="num">${disc ? (disc > 0 ? '−' : '+') + money(Math.abs(disc), d.currency) + (sum ? ` (${Math.round(Math.abs(disc) / sum * 100)} %)` : '') : '–'}</span></div>` : ''}
+    <div style="font-size:15px"><span><b style="font-weight:500">Pris til brandet</b></span><span class="num"><b style="font-weight:500">${money(final, d.currency)}</b></span></div>
+    <div class="muted"><span>Sarah 80 % / Limestudio 20 %</span><span class="num">${money(Math.round(final * 0.8), d.currency)} / ${money(Math.round(final * 0.2), d.currency)}</span></div>
+    ${d.currency === 'EUR' ? `<div class="muted"><span>Ca. i DKK (kurs ${String(EUR_DKK).replace('.', ',')})</span><span class="num">${money(Math.round(final * EUR_DKK), 'DKK')}</span></div>` : ''}`;
+}
+function loadShareIntoForm(x, p) {
+  const kit = (p.rates || []).filter((r) => r.label);
+  Object.assign(S.share, { editing: x.token, brand: x.brand || '', level: x.level, media: new Set(x.media_ids), rates: !!x.show_rates, lang: x.lang || 'da', created: null,
+    rateRows: (x.rates || kit).map((r) => ({ ...r })), deal: x.deal && (x.deal.lines || []).length ? { ...blankDeal(), ...x.deal, lines: x.deal.lines.map((l) => ({ ...l })) } : null });
+}
+function resetShareForm() { Object.assign(S.share, { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null, rateRows: null, deal: null, editing: null }); }
+
 async function shareView(v, d) {
   const p = d.profile;
   S.shares = await api('/shares?profile=' + encodeURIComponent(p.id));
+  if (S.pendingEdit) { const pe = S.shares.find((y) => y.token === S.pendingEdit); S.pendingEdit = null; if (pe) loadShareIntoForm(pe, p); }
   const sh = S.share;
+  const kitRates = (p.rates || []).filter((r) => r.label);
+  if (!sh.rateRows) sh.rateRows = kitRates.length ? kitRates.map((r) => ({ ...r })) : [{ label: 'Story', price: '' }, { label: 'Opslag', price: '' }, { label: 'Reel', price: '' }];
+  const ratesChanged = JSON.stringify(sh.rateRows.filter((r) => r.label.trim()).map((r) => ({ label: r.label.trim(), price: r.price.trim() }))) !== JSON.stringify(kitRates.map((r) => ({ label: r.label, price: r.price })));
+  const dl = sh.deal;
   const recent = items(d).sort((a, b) => String(b.when).localeCompare(String(a.when))).slice(0, 40);
   const levels = [['kampagne', 'Kampagne', 'Kun de opslag og stories, du vælger nedenfor, og deres tal.'],
     ['profil', 'Hele profilen', 'Alle opslag, reels og stories, følgere, rækkevidde og publikum.'],
     ['mediekit', 'Mediekit', 'Bio, nøgletal, publikum, udvalgt indhold og evt. priser.']];
+  const editing = sh.editing ? S.shares.find((x) => x.token === sh.editing) : null;
+  const rateBox = sh.level === 'mediekit' ? `<div class="stack" style="gap:8px"><label class="row" style="font-size:14px"><input type="checkbox" id="showRates" ${sh.rates ? 'checked' : ''}> Vis priser på linket</label>
+      ${sh.rates ? `<div class="list" style="border-top:1px solid #000;margin-top:0">${sh.rateRows.map((r, i) => `<div><input aria-label="Ydelse" data-rl="${i}" value="${esc(r.label)}" style="border:0;width:45%;padding:4px 0"><input aria-label="Pris" data-rp="${i}" value="${esc(r.price)}" placeholder="Pris, fx 10.000 DKK" style="border:0;text-align:right;width:50%;padding:4px 0"></div>`).join('')}</div>
+      <div class="row" style="gap:16px"><button type="button" class="ulink" data-raterow="1">+ Linje</button><span class="muted" style="font-size:13px">${ratesChanged ? 'Rettet kun for dette link – mediekittet er uændret.' : 'Sarahs priser fra Mediekit. Ret dem her, hvis brandet skal have andre priser.'}</span>${ratesChanged ? '<button type="button" class="ulink" data-ratereset="1">Brug mediekittets priser</button>' : ''}</div>` : ''}</div>` : '';
+  const dealBox = !dl ? `<div class="row"><button type="button" class="btn" data-dealon="1">+ Tilføj content og pris</button><span class="muted" style="font-size:13px">Hvad brandet køber: karrusel, stories, reel …</span></div>`
+    : `<div class="stack" style="gap:12px;border:1px solid #000;padding:16px">
+      <div class="row" style="justify-content:space-between"><span class="cap">Content og pris</span><button type="button" class="ulink" data-dealoff="1">Fjern</button></div>
+      <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="min-width:140px"><label for="dcur">Valuta</label><select id="dcur">${['DKK', 'EUR'].map((c) => `<option ${dl.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+        <div class="field" style="min-width:200px"><label for="dst">Status</label><select id="dst">${DEAL_ST.map(([k, l]) => `<option value="${k}" ${dl.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+      <datalist id="ctypes">${CONTENT_TYPES.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+      <div style="border-top:1px solid #000">${dl.lines.map((l, i) => { const rp = ratePrice(sh.rateRows, l.type);
+        return `<div data-dl="${i}" class="row" style="gap:10px;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center">
+        <input data-dt list="ctypes" value="${esc(l.type)}" placeholder="Content, fx Instagram-karrusel" aria-label="Content" style="flex:2 1 200px;border:1px solid #ddd;padding:6px 8px">
+        <input data-dq type="number" min="1" max="999" value="${esc(l.qty)}" aria-label="Antal" style="width:64px;border:1px solid #ddd;padding:6px 8px">
+        <span class="muted">×</span><input data-dp inputmode="decimal" value="${l.price === null ? '' : esc(l.price)}" placeholder="Pris pr. stk." aria-label="Pris pr. stk." style="width:120px;text-align:right;border:1px solid #ddd;padding:6px 8px">
+        <span data-dsum class="num" style="width:110px;text-align:right">–</span><button type="button" class="ulink" data-dlrm="${i}" aria-label="Fjern linje">×</button>
+        ${rp ? `<span class="muted" style="flex-basis:100%;font-size:12px">Mediekit: ${esc(rp.raw)}${rp.cur !== dl.currency ? ` ≈ ${money(inCur(rp, dl.currency), dl.currency)}` : ''}</span>` : ''}</div>`; }).join('') || '<p class="empty" style="padding:10px 0">Intet content valgt endnu.</p>'}</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${CONTENT_TYPES.slice(0, 5).map((t) => `<button type="button" class="pill" data-dadd="${esc(t)}">+ ${esc(t.replace('Instagram ', 'IG ').replace('Instagram-', 'IG-'))}</button>`).join('')}<button type="button" class="pill" data-dadd="">+ Andet</button></div>
+      <div class="field" style="max-width:260px"><label for="dpack">Pakkepris (valgfri, i ${dl.currency})</label><input id="dpack" inputmode="decimal" value="${dl.package === null || dl.package === undefined ? '' : esc(dl.package)}" placeholder="Tom = listepris"></div>
+      <div id="dtot" class="list" style="border-top:1px solid #000;margin-top:0"></div>
+      <div class="field"><label for="dterms">Vilkår til brandet <span style="text-transform:none;letter-spacing:0">(vises på linket, hvis slået til)</span></label><textarea id="dterms" rows="2" maxlength="600" placeholder="Fx Inkl. 30 dages organiske brugsrettigheder. Ekskl. moms.">${esc(dl.terms || '')}</textarea></div>
+      <div class="field"><label for="dnote">Interne noter <span style="text-transform:none;letter-spacing:0">(kun Limestudio)</span></label><textarea id="dnote" rows="3" maxlength="3000" placeholder="Fx Brandet spørger om pakkepris på €1.500">${esc(dl.note || '')}</textarea></div>
+      <label class="row" style="font-size:14px"><input type="checkbox" id="dshow" ${dl.show ? 'checked' : ''}> Vis content og pris på brand-linket</label>
+      <p class="muted" style="font-size:13px">Kun du kan se aftalen her. Sarah ser den ikke i sin portal.</p></div>`;
   v.innerHTML = `<div class="split"><section class="big stack" style="gap:22px">
-    <div class="stack"><span class="cap">${esc(nameOf(p))} · Del med brand</span><h1>Nyt brand-dashboard</h1></div>
+    <div class="stack"><span class="cap">${esc(nameOf(p))} · Del med brand</span><h1>${editing ? 'Ret brand-link' : 'Nyt brand-dashboard'}</h1></div>
     <div class="field"><label for="brand">Brand</label><input id="brand" value="${esc(sh.brand)}" placeholder="Fx Kari Traa"></div>
     <div class="stack" style="gap:10px"><span class="cap">Adgang</span>${levels.map(([id, t, ds]) => `<button type="button" class="choice ${sh.level === id ? 'on' : ''}" data-level="${id}"><b><span class="dot"></span>${t}</b><span>${ds}</span></button>`).join('')}</div>
     ${sh.level === 'kampagne' ? `<div class="stack" style="gap:4px"><span class="cap">Vælg kampagnens opslag og stories (${sh.media.size} valgt)</span><div style="max-height:360px;overflow:auto;border-top:1px solid #000">${recent.map((m) => `<label class="pick"><input type="checkbox" data-mid="${esc(m.id)}" ${sh.media.has(m.id) ? 'checked' : ''}><span class="tag">${LS.label(m)}</span><span class="muted" style="white-space:nowrap">${day(m.when)}</span><span class="cap2">${esc(unent(m.caption || (m.kind === 'story' ? 'Story' : '')).split('\n')[0])}</span><span class="r" style="margin-left:auto">${fmt(m.reach)}</span></label>`).join('')}</div></div>` : ''}
-    ${sh.level === 'mediekit' ? `<label class="row" style="font-size:14px"><input type="checkbox" id="showRates" ${sh.rates ? 'checked' : ''}> Vis priser (rettes under Mediekit)</label>` : ''}
+    ${rateBox}
+    ${dealBox}
     <div class="row" style="gap:24px;align-items:flex-end"><div class="field" style="min-width:200px"><label for="lng">Sprog</label><select id="lng"><option value="da" ${sh.lang === 'da' ? 'selected' : ''}>Dansk</option><option value="en" ${sh.lang === 'en' ? 'selected' : ''}>Engelsk</option></select></div>
-    <div class="field" style="min-width:220px"><label for="exp">Linket udløber</label><select id="exp">${[[30, 'Efter 30 dage'], [60, 'Efter 60 dage'], [90, 'Efter 90 dage'], [0, 'Aldrig']].map(([n, l]) => `<option value="${n}" ${Number(sh.expires) === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    ${editing ? `<span class="muted" style="font-size:13px">${editing.expires ? 'Udløber ' + day(editing.expires) : 'Udløber aldrig'}</span>` : `<div class="field" style="min-width:220px"><label for="exp">Linket udløber</label><select id="exp">${[[30, 'Efter 30 dage'], [60, 'Efter 60 dage'], [90, 'Efter 90 dage'], [0, 'Aldrig']].map(([n, l]) => `<option value="${n}" ${Number(sh.expires) === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`}</div>
     <p class="muted" style="font-size:13px">Brandet kan selv skifte mellem dansk og engelsk øverst på siden.</p>
-    <div class="row"><button type="button" class="btn lime" id="createShare">Opret link</button></div>
+    <div class="row">${editing ? `<button type="button" class="btn lime" id="saveShare">Gem ændringer</button><button type="button" class="btn" id="cancelEdit">Annuller</button>` : `<button type="button" class="btn lime" id="createShare">Opret link</button>`}</div>
     ${sh.created ? `<div class="notice row" style="justify-content:space-between"><span style="word-break:break-all">${esc(sh.created)}</span><span class="row"><button type="button" class="btn" data-copy="${esc(sh.created)}">Kopiér</button><a class="btn" href="${esc(sh.created)}" target="_blank" rel="noopener">Åbn</a></span></div>` : ''}
   </section>
   <aside class="side stack" style="gap:12px"><h2>Aktive delinger</h2><div style="border-top:1px solid #000">
     ${S.shares.length ? S.shares.map((x) => { const url = location.origin + '/b/' + x.token; const exp = x.expires && x.expires < new Date().toISOString();
-      return `<div style="padding:14px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px">
+      return `<div style="padding:14px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px${x.token === sh.editing ? ';background:var(--soft)' : ''}">
       <div class="row" style="justify-content:space-between"><span style="font-size:16px">${esc(x.brand || 'Uden navn')}</span><span class="tag">${esc(x.level)} · ${x.lang === 'en' ? 'EN' : 'DA'}</span></div>
-      <span class="muted" style="font-size:13px">${x.level === 'kampagne' ? x.media_ids.length + ' stk. indhold · ' : ''}${exp ? 'Udløbet' : x.expires ? 'Udløber ' + day(x.expires) : 'Udløber aldrig'} · set ${x.views} gange</span>
-      <div class="row" style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;gap:16px"><button type="button" data-copy="${esc(url)}" style="text-decoration:underline">Kopiér</button><a href="${esc(url)}" target="_blank" rel="noopener">Åbn</a><button type="button" data-del="${esc(x.token)}" style="text-decoration:underline">Luk adgang</button></div></div>`; }).join('') : '<p class="empty">Ingen delinger endnu.</p>'}
+      <span class="muted" style="font-size:13px">${x.level === 'kampagne' ? x.media_ids.length + ' stk. indhold · ' : ''}${exp ? 'Udløbet' : x.expires ? 'Udløber ' + day(x.expires) : 'Udløber aldrig'} · set ${x.views} gange${x.rates && x.show_rates ? ' · egne priser' : ''}</span>
+      ${dealSummary(x.deal) ? `<span style="font-size:13px">${esc(dealSummary(x.deal))}</span>` : ''}
+      <div class="row" style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;gap:16px"><button type="button" data-copy="${esc(url)}" style="text-decoration:underline">Kopiér</button><a href="${esc(url)}" target="_blank" rel="noopener">Åbn</a><button type="button" data-sedit="${esc(x.token)}" style="text-decoration:underline">Ret</button><button type="button" data-del="${esc(x.token)}" style="text-decoration:underline">Luk adgang</button></div></div>`; }).join('') : '<p class="empty">Ingen delinger endnu.</p>'}
   </div><p class="muted" style="font-size:13px">Brands skal ikke logge ind. De ser kun det, du har valgt, og tallene opdateres automatisk.</p></aside></div>`;
+  dealTotals();
 }
-
 
 /* ---------------- brand-ønsker ---------------- */
 // Creatoren foreslår brands; Limestudio rækker ud og styrer forløbet i "Brand-ønsker"
@@ -348,8 +432,15 @@ function wishBlock(p) {
 }
 // Rækker er standard; "Kort" (tavlen) kan vælges og huskes i browseren
 const leadView = () => { try { return localStorage.getItem('ls_lead_view') === 'cards' ? 'cards' : 'rows'; } catch { return 'rows'; } };
+// Content-aftaler fra "Del med brand", der matcher et brand i Reach out (kun admin)
+const normB = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+function dealsForLead(w) {
+  const k = normB(w.brand); if (k.length < 3 || !S.allShares) return [];
+  return S.allShares.filter((x) => (x.deal && (x.deal.lines || []).length) && (normB(x.brand).includes(k) || (normB(x.brand).length >= 3 && k.includes(normB(x.brand)))));
+}
 function leadsView(v) {
   loadWishes();
+  if (admin() && !S.allShares && !S.allSharesLoading) { S.allSharesLoading = true; api('/shares').then((x) => { S.allShares = x; if (S.tab === 'leads' && S.leadOpen) show(); }).catch(() => {}).finally(() => { S.allSharesLoading = false; }); }
   const all = S.wishes;
   const head = `<section class="head"><div class="stack"><span class="cap">Creators · brands vi rækker ud til</span><h1>Reach out</h1></div>
     <div class="row"><span class="seg" role="group" aria-label="Visning">${[['rows', 'Rækker'], ['cards', 'Kort']].map(([k, l]) => `<button type="button" class="${leadView() === k ? 'on' : ''}" data-wview="${k}">${l}</button>`).join('')}</span>
@@ -433,6 +524,7 @@ function leadSheet() {
     <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="flex:1 1 160px"><label for="so">Ansvarlig</label><input id="so" name="owner" list="team" value="${esc(w.owner || '')}" maxlength="60" placeholder="Hvem tager den?"><datalist id="team">${TEAM.map((t) => `<option value="${t}">`).join('')}</datalist></div>
       <div class="field" style="flex:1 1 160px"><label for="sd">Deadline</label><input id="sd" name="due" type="date" value="${esc(w.due || '')}"></div></div>
     <div class="field"><label for="sn">Næste skridt</label><input id="sn" name="next_step" value="${esc(w.next_step || '')}" maxlength="200" placeholder="Fx Find marketingansvarlig og send mediekit"></div>
+    ${dealsForLead(w).length ? `<div class="stack" style="gap:6px"><span class="cap">Content-aftaler (Del med brand)</span>${dealsForLead(w).map((x) => `<div class="notice" style="font-size:13px"><b style="font-weight:500">${esc(x.brand)}</b>${S.profiles.find((p) => p.id === x.profile) ? ' · ' + esc(nameOf(S.profiles.find((p) => p.id === x.profile))) : ''}<br>${esc(dealSummary(x.deal))} <button type="button" class="ulink" data-sgo="${esc(x.token)}" data-sprof="${esc(x.profile)}">Åbn</button></div>`).join('')}</div>` : ''}
     ${contactSection(w)}
     <div class="field"><label for="sc">Kontakt fra creatoren</label><input id="sc" name="contact" value="${esc(w.contact || '')}" maxlength="300" placeholder="Fx @brand eller et navn"></div>
     <div class="field"><label for="sw">Hvorfor (creatorens begrundelse)</label><textarea id="sw" name="why" rows="3" maxlength="1500">${esc(w.why || '')}</textarea></div>
@@ -573,12 +665,21 @@ document.addEventListener('click', async (e) => {
     return show(); }
   if (ds.collab !== undefined) { S.collab = ds.collab === '' ? null : Number(ds.collab); window.scrollTo(0, 0); return show(); }
   if (ds.tab) { S.tab = ds.tab; renderChrome(); return show(); }
-  if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; S.share.created = null; S.share.media = new Set(); renderChrome(); return show(); }
+  if (ds.profile || ds.open) { S.collab = null; S.cur = ds.profile || ds.open; if (S.tab === 'overview' || S.tab === 'users') S.tab = admin() ? 'dashboard' : S.me.sections[0]; Object.assign(S.share, { created: null, media: new Set(), rateRows: null, deal: null, editing: null }); renderChrome(); return show(); }
   if (ds.range) { S.range = Number(ds.range); return show(); }
   if (ds.filter) { S.filter = ds.filter; return show(); }
   if (ds.sort) { S.sort = ds.sort; return show(); }
   if (ds.gtab) { S.gtab = ds.gtab; return show(); }
-  if (ds.level) { S.share.brand = $('#brand').value; S.share.level = ds.level; return show(); }
+  if (ds.level) { readShareForm(); S.share.level = ds.level; return show(); }
+  if (ds.dealon) { readShareForm(); S.share.deal = blankDeal(); return show(); }
+  if (ds.dealoff) { if (!confirm('Fjern content og pris fra dette link?')) return; readShareForm(); S.share.deal = null; return show(); }
+  if (ds.dadd !== undefined) { readShareForm(); const dd = S.share.deal; const rp = ratePrice(S.share.rateRows, ds.dadd);
+    dd.lines.push({ type: ds.dadd, qty: 1, price: inCur(rp, dd.currency) }); show(); setTimeout(() => { if (!ds.dadd) { const x = document.querySelectorAll('[data-dt]'); if (x.length) x[x.length - 1].focus(); } }, 400); return; }
+  if (ds.dlrm !== undefined) { readShareForm(); S.share.deal.lines.splice(Number(ds.dlrm), 1); return show(); }
+  if (ds.raterow) { readShareForm(); S.share.rateRows.push({ label: '', price: '' }); return show(); }
+  if (ds.ratereset) { readShareForm(); S.share.rateRows = null; return show(); }
+  if (ds.sgo) { S.leadOpen = null; S.cur = ds.sprof; S.tab = 'share'; S.share.editing = null; S.pendingEdit = ds.sgo; renderChrome(); return show(); }
+  if (ds.sedit) { const x = S.shares.find((y) => y.token === ds.sedit); if (!x) return; loadShareIntoForm(x, S.data[S.cur].profile); window.scrollTo(0, 0); return show(); }
   if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); toast(ds.copied || 'Link kopieret'); } catch { prompt('Kopiér:', ds.copy); } return; }
   if (ds.when) { S.when = ds.when; return show(); }
   if (t.id === 'reloadSignups') { S.signups = null; return show(); }
@@ -601,12 +702,20 @@ document.addEventListener('click', async (e) => {
     catch (err) { toast('Kunne ikke hente: ' + err.message); }
     t.disabled = false; t.textContent = 'Opdater nu'; return;
   }
-  if (t.id === 'createShare') {
-    const sh = S.share; sh.brand = $('#brand').value.trim(); sh.expires = Number($('#exp').value);
+  if (t.id === 'createShare' || t.id === 'saveShare') {
+    readShareForm(); const sh = S.share; sh.brand = sh.brand.trim();
     if (sh.level === 'kampagne' && !sh.media.size) return toast('Vælg mindst ét opslag eller én story');
-    const r = await api('/shares', { method: 'POST', body: { profile: S.cur, brand: sh.brand, level: sh.level, media_ids: [...sh.media], expires_days: sh.expires, show_rates: sh.rates, lang: sh.lang } });
-    sh.created = r.url; toast('Link oprettet'); return show();
+    if (sh.deal && sh.deal.lines.some((l) => !String(l.type).trim())) return toast('Skriv hvilket content hver linje er');
+    const body = { profile: S.cur, brand: sh.brand, level: sh.level, media_ids: [...sh.media], show_rates: sh.rates, lang: sh.lang,
+      rates: sh.rates && sh.level === 'mediekit' ? sh.rateRows : null, deal: sh.deal || {} };
+    t.disabled = true;
+    try {
+      if (t.id === 'saveShare') { await api('/shares/' + encodeURIComponent(sh.editing), { method: 'PATCH', body }); resetShareForm(); toast('Linket er opdateret'); }
+      else { const r = await api('/shares', { method: 'POST', body: { ...body, expires_days: sh.expires } }); resetShareForm(); sh.created = r.url; toast('Link oprettet'); }
+    } catch (err) { t.disabled = false; return toast(err.message); }
+    S.allShares = null; return show();
   }
+  if (t.id === 'cancelEdit') { resetShareForm(); return show(); }
   if (t.id === 'saveRates') {
     const rates = [...document.querySelectorAll('[data-rl]')].map((el) => ({ label: el.value.trim(), price: document.querySelector(`[data-rp="${el.dataset.rl}"]`).value.trim() })).filter((r) => r.label);
     await api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { rates } });
@@ -657,7 +766,11 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (el.dataset.mid) { el.checked ? S.share.media.add(el.dataset.mid) : S.share.media.delete(el.dataset.mid); const c = el.closest('.stack').querySelector('.cap'); if (c) c.textContent = `Vælg kampagnens opslag og stories (${S.share.media.size} valgt)`; }
-  if (el.id === 'showRates' || el.id === 'kitRates') S.share.rates = el.checked;
+  if (el.id === 'showRates' || el.id === 'kitRates') { S.share.rates = el.checked; if (el.id === 'showRates') { readShareForm(); show(); } }
+  if (el.id === 'dcur') { readShareForm(); const dd = S.share.deal;
+    dd.lines.forEach((l) => { const rp = ratePrice(S.share.rateRows, l.type); if (rp) l.price = inCur(rp, dd.currency); }); return show(); }
+  if (el.dataset && el.dataset.dt !== undefined) { readShareForm(); const i = Number(el.closest('[data-dl]').dataset.dl); const l = S.share.deal.lines[i];
+    const rp = ratePrice(S.share.rateRows, l.type); if (rp && l.price === null) l.price = inCur(rp, S.share.deal.currency); return show(); }
   if (el.id === 'exp') S.share.expires = Number(el.value);
   if (el.id === 'lng') S.share.lang = el.value;
   if (el.id === 'leadProfile') { S.leadProfile = el.value; show(); }
@@ -666,6 +779,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'kind') api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { kind: el.value } }).then(async () => { S.data = {}; S.profiles = await api('/profiles'); renderChrome(); toast('Gemt'); });
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value;
+  if (S.share.deal && e.target.closest && e.target.closest('#view .split') && (e.target.matches('[data-dq],[data-dp],#dpack'))) { readShareForm(); dealTotals(); }
   if (e.target.id === 'leadQ') { S.leadQ = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(() => { show(); const q = $('#leadQ'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.leadOpen) { S.leadOpen = null; show(); } });
 

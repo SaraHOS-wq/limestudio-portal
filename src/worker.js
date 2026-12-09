@@ -51,6 +51,9 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     `);
     try { this.sql.exec("ALTER TABLE shares ADD COLUMN lang TEXT DEFAULT 'da'"); } catch (_) { /* findes allerede */ }
+    // Priser pr. deling (NULL = mediekittets priser) og content-aftale (hvad brandet køber, pris, valuta, status)
+    try { this.sql.exec('ALTER TABLE shares ADD COLUMN rates TEXT'); } catch (_) { /* findes allerede */ }
+    try { this.sql.exec("ALTER TABLE shares ADD COLUMN deal TEXT DEFAULT '{}'"); } catch (_) { /* findes allerede */ }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, profiles TEXT DEFAULT '[]', sections TEXT DEFAULT '["dashboard","profile"]',
       pass_hash TEXT, pass_salt TEXT, invite TEXT, invite_expires TEXT, active INTEGER DEFAULT 1, created TEXT, last_login TEXT)`);
@@ -142,6 +145,7 @@ export class Store extends DurableObject {
     });
   }
 
+  profileRates(id) { const p = this.q('SELECT rates FROM profiles WHERE id = ?', id)[0]; return p ? JSON.parse(p.rates || '[]') : null; }
   profileData(id, days = 30) {
     const p = this.q('SELECT * FROM profiles WHERE id = ?', id)[0];
     if (!p) return null;
@@ -154,12 +158,20 @@ export class Store extends DurableObject {
   }
 
   createShare(s) {
-    this.q('INSERT INTO shares (token, profile, brand, level, media_ids, show_rates, expires, created, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      s.token, s.profile, s.brand, s.level, JSON.stringify(s.media_ids || []), s.show_rates ? 1 : 0, s.expires, new Date().toISOString(), s.lang === 'en' ? 'en' : 'da');
+    this.q('INSERT INTO shares (token, profile, brand, level, media_ids, show_rates, expires, created, lang, rates, deal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      s.token, s.profile, s.brand, s.level, JSON.stringify(s.media_ids || []), s.show_rates ? 1 : 0, s.expires, new Date().toISOString(), s.lang === 'en' ? 'en' : 'da',
+      s.rates ? JSON.stringify(s.rates) : null, JSON.stringify(s.deal || {}));
+  }
+  updateShare(token, s) {
+    if (!this.q('SELECT token FROM shares WHERE token = ?', token)[0]) return false;
+    this.q('UPDATE shares SET brand = ?, level = ?, media_ids = ?, show_rates = ?, lang = ?, rates = ?, deal = ? WHERE token = ?',
+      s.brand, s.level, JSON.stringify(s.media_ids || []), s.show_rates ? 1 : 0, s.lang === 'en' ? 'en' : 'da', s.rates ? JSON.stringify(s.rates) : null, JSON.stringify(s.deal || {}), token);
+    if (s.expires !== undefined) this.q('UPDATE shares SET expires = ? WHERE token = ?', s.expires, token);
+    return true;
   }
   listShares(profile) {
     const rows = profile ? this.q('SELECT * FROM shares WHERE profile = ? ORDER BY created DESC', profile) : this.q('SELECT * FROM shares ORDER BY created DESC');
-    return rows.map((r) => ({ ...r, media_ids: JSON.parse(r.media_ids || '[]') }));
+    return rows.map((r) => ({ ...r, media_ids: JSON.parse(r.media_ids || '[]'), rates: r.rates ? JSON.parse(r.rates) : null, deal: JSON.parse(r.deal || '{}') }));
   }
   deleteShare(token) { this.q('DELETE FROM shares WHERE token = ?', token); }
   // ---- brugere (læseadgang for klienter, fx Sarah)
@@ -218,7 +230,7 @@ export class Store extends DurableObject {
     if (!s) return null;
     if (s.expires && s.expires < new Date().toISOString()) return { expired: true, lang: s.lang };
     this.q('UPDATE shares SET views = views + 1 WHERE token = ?', token);
-    return { ...s, media_ids: JSON.parse(s.media_ids || '[]') };
+    return { ...s, media_ids: JSON.parse(s.media_ids || '[]'), rates: s.rates ? JSON.parse(s.rates) : null, deal: JSON.parse(s.deal || '{}') };
   }
 }
 
@@ -361,6 +373,29 @@ async function runSync(env) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Del med brand: felter fra admin-formularen                          */
+/* ------------------------------------------------------------------ */
+const cleanRates = (a) => (Array.isArray(a) ? a.slice(0, 20).map((r) => ({ label: String(r.label || '').trim().slice(0, 60), price: String(r.price || '').trim().slice(0, 40) })).filter((r) => r.label) : null);
+const DEAL_STATUS = ['udkast', 'sendt', 'forhandling', 'accepteret', 'afvist'];
+function cleanDeal(d) {
+  if (!d || typeof d !== 'object') return {};
+  const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.,-]/g, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? Math.round(n * 100) / 100 : null; };
+  const lines = (Array.isArray(d.lines) ? d.lines : []).slice(0, 30).map((l) => ({ type: String(l.type || '').trim().slice(0, 80), qty: Math.max(1, Math.min(999, Math.round(Number(l.qty) || 1))), price: num(l.price) })).filter((l) => l.type);
+  return { lines, currency: d.currency === 'EUR' ? 'EUR' : 'DKK', package: num(d.package), status: DEAL_STATUS.includes(d.status) ? d.status : 'udkast',
+    note: String(d.note || '').slice(0, 3000), terms: String(d.terms || '').slice(0, 600), show: !!d.show, updated: new Date().toISOString() };
+}
+async function shareFields(db, body) {
+  const level = ['kampagne', 'profil', 'mediekit'].includes(body.level) ? body.level : 'kampagne';
+  const days = Number(body.expires_days) || 0;
+  let rates = cleanRates(body.rates);
+  // Er priserne de samme som i mediekittet, gemmes ingen kopi – så følger linket med, når mediekittet rettes
+  if (rates) { const pr = await db.profileRates(String(body.profile)); if (pr && JSON.stringify(cleanRates(pr)) === JSON.stringify(rates)) rates = null; }
+  return { profile: String(body.profile), brand: String(body.brand || '').slice(0, 80), level,
+    media_ids: Array.isArray(body.media_ids) ? body.media_ids.map(String) : [], show_rates: !!body.show_rates, lang: body.lang, rates, deal: cleanDeal(body.deal),
+    expires: days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null };
+}
+
+/* ------------------------------------------------------------------ */
 /* Offentligt brand-link: kun de data, adgangsniveauet tillader        */
 /* ------------------------------------------------------------------ */
 async function publicShare(env, token) {
@@ -373,12 +408,15 @@ async function publicShare(env, token) {
   const p = data.profile;
   const base = { level: share.level, brand: share.brand, lang: share.lang || 'da',
     profile: { name: p.display_name || p.name || p.username, username: p.username, kind: p.kind, followers: p.followers, media_count: p.media_count, bio: p.bio, website: p.website } };
+  // Content-tilbud vises kun for brandet, hvis Sara har slået "Vis på brand-linket" til (interne noter/status sendes aldrig)
+  const d = share.deal || {};
+  if (d.show && Array.isArray(d.lines) && d.lines.length) base.offer = { currency: d.currency, lines: d.lines, package: d.package, terms: d.terms || '' };
   if (share.level === 'kampagne') {
     const ids = new Set(share.media_ids);
     return json({ ...base, media: data.media.filter((m) => ids.has(m.id)), stories: data.stories.filter((s) => ids.has(s.id)) });
   }
   if (share.level === 'mediekit') {
-    return json({ ...base, daily: data.daily, media: data.media.slice(0, 60), audience: data.audience, rates: share.show_rates ? p.rates : [] });
+    return json({ ...base, daily: data.daily, media: data.media.slice(0, 60), audience: data.audience, rates: share.show_rates ? (share.rates || p.rates) : [] });
   }
   return json({ ...base, daily: data.daily, media: data.media, stories: data.stories, audience: data.audience });
 }
@@ -845,13 +883,15 @@ async function adminApi(request, env, url) {
   }
   if (path === '/shares' && method === 'GET') return json(await db.listShares(url.searchParams.get('profile')));
   if (path === '/shares' && method === 'POST') {
-    const level = ['kampagne', 'profil', 'mediekit'].includes(body.level) ? body.level : 'kampagne';
-    const days = Number(body.expires_days) || 0;
     const token = randomToken(12);
-    await db.createShare({ token, profile: String(body.profile), brand: String(body.brand || '').slice(0, 80), level,
-      media_ids: Array.isArray(body.media_ids) ? body.media_ids.map(String) : [], show_rates: !!body.show_rates, lang: body.lang,
-      expires: days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null });
+    await db.createShare({ token, ...(await shareFields(db, body)) });
     return json({ token, url: `${url.origin}/b/${token}` });
+  }
+  if ((m = path.match(/^\/shares\/([^/]+)$/)) && method === 'PATCH') {
+    const f = await shareFields(db, body);
+    if (!body.expires_days && body.expires_days !== 0) delete f.expires;
+    if (!(await db.updateShare(m[1], f))) return json({ error: 'Linket findes ikke' }, 404);
+    return json({ ok: true });
   }
   if ((m = path.match(/^\/shares\/([^/]+)$/)) && method === 'DELETE') { await db.deleteShare(m[1]); return json({ ok: true }); }
   return json({ error: 'Ukendt' }, 404);

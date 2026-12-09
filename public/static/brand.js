@@ -17,8 +17,23 @@ const EN_BRAND = {
   'Alle': 'All', 'Reels': 'Reels', 'Linket virker ikke': 'This link does not work',
   'Linket findes ikke.': 'This link does not exist.', 'Linket er udløbet.': 'This link has expired.', 'Profilen findes ikke længere.': 'The profile no longer exists.',
   'Kontakt': 'Contact', 'for et nyt link.': 'for a new link.', 'Kunne ikke hente data. Prøv igen om lidt.': 'Could not load data. Please try again shortly.',
-  'Henter …': 'Loading …', 'Vis flere': 'Show more', 'Delt af Limestudio · tallene opdateres automatisk': 'Shared by Limestudio · numbers update automatically',
+  'Henter …': 'Loading …', 'Tilbud': 'Proposal', 'Listepris': 'List price', 'Pakkepris': 'Package price', 'Pris i alt': 'Total',
+  'Instagram-karrusel': 'Instagram carousel', 'Instagram story-serie': 'Instagram Story series', 'Instagram reel': 'Instagram Reel', 'Instagram-opslag': 'Instagram post',
+  'TikTok-video': 'TikTok video', 'Brugsrettigheder (organisk)': 'Usage rights (organic)', 'Whitelisting / annoncer': 'Whitelisting / paid ads', 'Event / deltagelse': 'Event / appearance',
+  'Produktion af content (uden opslag)': 'Content production (no posting)', 'stk.': 'pcs.', 'Vis flere': 'Show more', 'Delt af Limestudio · tallene opdateres automatisk': 'Shared by Limestudio · numbers update automatically',
 };
+// Content-tilbud (kun hvis Limestudio har valgt at vise det på linket)
+const money = (n, cur) => { if (n === null || n === undefined) return '–'; const x = Number(n).toLocaleString(lang() === 'en' ? 'en-GB' : 'da-DK', { maximumFractionDigits: 2 }); return cur === 'EUR' ? '€' + x : lang() === 'en' ? 'DKK ' + x : x + ' kr.'; };
+function offer() {
+  const o = D.offer; if (!o || !(o.lines || []).length) return '';
+  const sum = o.lines.reduce((x, l) => x + (l.price || 0) * (l.qty || 1), 0);
+  const pk = o.package !== null && o.package !== undefined ? o.package : null;
+  return `<section class="stack" style="gap:12px;max-width:720px"><h2>${t('Tilbud')}${D.brand ? ` <span class="muted" style="font-size:14px">· ${esc(D.brand)}</span>` : ''}</h2><div class="list" style="border-top:1px solid #000;margin-top:0">
+    ${o.lines.map((l) => `<div style="font-size:15px"><span>${l.qty} × ${esc(t(l.type))}</span><span class="num">${l.price !== null && l.price !== undefined ? money(l.price * l.qty, o.currency) : ''}</span></div>`).join('')}
+    ${pk !== null && sum && pk !== sum ? `<div style="font-size:15px"><span class="muted">${t('Listepris')}</span><span class="num muted" style="text-decoration:line-through">${money(sum, o.currency)}</span></div>` : ''}
+    <div style="font-size:17px"><span><b style="font-weight:500">${t(pk !== null ? 'Pakkepris' : 'Pris i alt')}</b></span><span class="num"><b style="font-weight:500">${money(pk !== null ? pk : sum, o.currency)}</b></span></div></div>
+    ${o.terms ? `<p class="muted" style="font-size:14px;white-space:pre-line">${esc(o.terms)}</p>` : ''}</section>`;
+}
 const LEVEL = { kampagne: 'Kampagne', profil: 'Hele profilen', mediekit: 'Mediekit' };
 
 function totals(list) {
@@ -52,7 +67,7 @@ function render() {
     const avg = all.length ? all.reduce((x, m) => x + (er(m) || 0), 0) / all.length : null;
     view.innerHTML = head + `<section class="kpis">${kpi(t('Rækkevidde'), fmt(s.reach), t('Samlet for kampagnen'))}${kpi(t('Visninger'), fmt(s.views))}${kpi(t('Interaktioner'), fmt(s.inter))}${kpi(t('Gemt og delt'), fmt(s.saved + s.shares))}${kpi(t('Engagement'), pct(avg), t('Gns. af rækkevidden'))}</section>
       <section class="stack" style="gap:14px"><div class="head"><h2>${t('Kampagnens indhold')} <span class="muted" style="font-size:14px">· ${all.length}</span></h2></div>${contentTable(all)}</section>
-      ${all.some((m) => m.kind === 'media') ? `<section class="stack" style="gap:12px"><h2>${t('Opslag')}</h2>${grid(all.filter((m) => m.kind === 'media'))}</section>` : ''}`;
+      ${all.some((m) => m.kind === 'media') ? `<section class="stack" style="gap:12px"><h2>${t('Opslag')}</h2>${grid(all.filter((m) => m.kind === 'media'))}</section>` : ''}${offer()}`;
     return;
   }
   if (D.level === 'mediekit') {
@@ -63,7 +78,7 @@ function render() {
       <section class="kpis">${kpi(t('Følgere'), fmt(p.followers), `+${fmt(s.newf)} ${t('på 30 dage')}`)}${kpi(t('Rækkevidde 30 dage'), fmt(s.reach))}${kpi(t('Visninger 30 dage'), fmt(s.views))}${kpi(t('Interaktioner 30 dage'), fmt(s.interactions))}</section>
       <section class="split"><div class="big stack" style="gap:12px"><h2>${t('Publikum')}</h2>${audience(D.audience)}</div>
         ${D.rates && D.rates.length ? `<div class="side stack" style="gap:12px"><h2>${t('Priser')}</h2><div class="list" style="border-top:1px solid #000">${D.rates.filter((r) => r.price).map((r) => `<div><span>${esc(r.label)}</span><span class="num">${esc(r.price)}</span></div>`).join('')}</div></div>` : ''}</section>
-      <section class="stack" style="gap:12px"><h2>${t('Udvalgt indhold')}</h2>${grid(top)}</section>
+      <section class="stack" style="gap:12px"><h2>${t('Udvalgt indhold')}</h2>${grid(top)}</section>${offer()}
       <section class="row" style="justify-content:space-between;border-top:1px solid #000;padding-top:18px"><span class="cap">${t('Samarbejde')}</span><a class="btn lime" href="mailto:sd@limestudio.dk?subject=${encodeURIComponent((lang() === 'en' ? 'Collaboration with ' : 'Samarbejde med ') + (p.name || p.username))}">${t('Kontakt Limestudio')}</a></section>`;
     return;
   }
@@ -75,7 +90,7 @@ function render() {
       ${media.length > shownGrid ? `<div><button type="button" class="btn" data-more="1">${t('Vis flere')} (${media.length - shownGrid})</button></div>` : ''}
       <p class="muted" style="font-size:13px">${t('Hold musen over et opslag for at se tallene.')}</p></section>
     <section class="split"><div class="big stack" style="gap:12px"><h2>${t('Følgere')}</h2>${chart(followerSeries(D.daily, p.followers, 30))}</div><div class="side stack" style="gap:14px"><h2>${t('Publikum')}</h2>${audience(D.audience)}</div></section>
-    <section class="stack" style="gap:14px"><div class="head"><h2>${t('Alt indhold')} <span class="muted" style="font-size:14px">· ${shown.length}</span></h2>${filters()}</div>${contentTable(shown)}</section>`;
+    <section class="stack" style="gap:14px"><div class="head"><h2>${t('Alt indhold')} <span class="muted" style="font-size:14px">· ${shown.length}</span></h2>${filters()}</div>${contentTable(shown)}</section>${offer()}`;
 }
 
 document.addEventListener('click', (e) => {
