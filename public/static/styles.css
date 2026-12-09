@@ -269,6 +269,9 @@ details summary::-webkit-details-marker{display:none}
 html.in-hos header.top{display:none}
 html.in-hos .pbar{background:#fff;padding:12px 24px}
 html.in-hos main{padding-top:28px}
+/* Inde i HOS Studio: "Opdater nu" + tidspunkt i profilbjælken, da topbjælken er skjult */
+.psync{display:none}
+html.in-hos .psync{display:inline-flex;align-items:center;gap:12px;margin-left:auto;font-size:13px;white-space:nowrap}
 /* Reach out: rækkevisning (standard) */
 .seg{display:inline-flex;border:1px solid #000}
 .seg button{min-height:44px;padding:0 14px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;background:#fff}

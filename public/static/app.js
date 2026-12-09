@@ -46,7 +46,8 @@ function renderChrome() {
     <button type="button" class="pchip ${p.id === S.cur && S.tab !== 'overview' ? 'on' : ''}" data-profile="${esc(p.id)}">
       <span class="av" style="${p.kind === 'Brand' ? 'background:#000;color:#fff' : ''}">${esc(initials(p))}</span>
       <span><span>${esc(nameOf(p))}</span><small>${esc(p.kind)} · @${esc(p.username)}</small></span></button>`).join('') +
-    (admin() ? `<button type="button" class="add" id="addBtn">+ Tilføj profil</button>` : '');
+    (admin() ? `<button type="button" class="add" id="addBtn">+ Tilføj profil</button>` : '') +
+    (admin() ? `<span class="psync"><span class="muted">${esc($('#synced').textContent)}</span><button class="btn" id="syncBtn2" type="button">Opdater nu</button></span>` : '');
   $('#addPanel').innerHTML = S.adding ? `<section style="max-width:1320px;margin:0 auto;padding:24px 24px 0"><div class="panel">
     <h2>Tilføj en profil</h2>
     <p style="max-width:70ch">Nye profiler kobles på via Windsor. Personen logger selv ind med sin Instagram, så du aldrig ser deres kodeord. Gør det gerne sammen med dem på din computer.</p>
@@ -594,7 +595,7 @@ document.addEventListener('click', async (e) => {
   if (ds.udel) { if (!confirm('Slet brugeren? De kan derefter ikke logge ind.')) return; await api('/users/' + ds.udel, { method: 'DELETE' }); S.users = await api('/users'); toast('Bruger slettet'); return show(); }
   if (t.id === 'addBtn') { S.adding = true; return renderChrome(); }
   if (t.id === 'closeAdd') { S.adding = false; return renderChrome(); }
-  if (t.id === 'syncBtn') {
+  if (t.id === 'syncBtn' || t.id === 'syncBtn2') {
     t.disabled = true; t.textContent = 'Henter …';
     try { const r = await api('/sync', { method: 'POST' }); toast(r.errors && r.errors.length ? 'Hentet, men med fejl: ' + r.errors[0] : 'Tallene er opdateret'); S.data = {}; await load(); }
     catch (err) { toast('Kunne ikke hente: ' + err.message); }
