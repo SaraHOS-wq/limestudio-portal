@@ -17,7 +17,7 @@ const EN_BRAND = {
   'Alle': 'All', 'Reels': 'Reels', 'Linket virker ikke': 'This link does not work',
   'Linket findes ikke.': 'This link does not exist.', 'Linket er udløbet.': 'This link has expired.', 'Profilen findes ikke længere.': 'The profile no longer exists.',
   'Kontakt': 'Contact', 'for et nyt link.': 'for a new link.', 'Kunne ikke hente data. Prøv igen om lidt.': 'Could not load data. Please try again shortly.',
-  'Henter …': 'Loading …', 'Tilbud': 'Proposal', 'Listepris': 'List price', 'Pakkepris': 'Package price', 'Pris i alt': 'Total',
+  'Henter …': 'Loading …', 'Tilbud': 'Proposal', 'Listepris': 'List price', 'Pakkepris': 'Package price', 'Pris i alt': 'Total', 'Rabat': 'Discount',
   'Instagram-karrusel': 'Instagram carousel', 'Instagram story-serie': 'Instagram Story series', 'Instagram reel': 'Instagram Reel', 'Instagram-opslag': 'Instagram post',
   'TikTok-video': 'TikTok video', 'Brugsrettigheder (organisk)': 'Usage rights (organic)', 'Whitelisting / annoncer': 'Whitelisting / paid ads', 'Event / deltagelse': 'Event / appearance',
   'Produktion af content (uden opslag)': 'Content production (no posting)', 'stk.': 'pcs.', 'Vis flere': 'Show more', 'Delt af Limestudio · tallene opdateres automatisk': 'Shared by Limestudio · numbers update automatically',
@@ -30,7 +30,8 @@ function offer() {
   const pk = o.package !== null && o.package !== undefined ? o.package : null;
   return `<section class="stack" style="gap:12px;max-width:720px"><h2>${t('Tilbud')}${D.brand ? ` <span class="muted" style="font-size:14px">· ${esc(D.brand)}</span>` : ''}</h2><div class="list" style="border-top:1px solid #000;margin-top:0">
     ${o.lines.map((l) => `<div style="font-size:15px"><span>${l.qty} × ${esc(t(l.type))}</span><span class="num">${l.price !== null && l.price !== undefined ? money(l.price * l.qty, o.currency) : ''}</span></div>`).join('')}
-    ${pk !== null && sum && pk !== sum ? `<div style="font-size:15px"><span class="muted">${t('Listepris')}</span><span class="num muted" style="text-decoration:line-through">${money(sum, o.currency)}</span></div>` : ''}
+    ${pk !== null && sum && pk !== sum ? `<div style="font-size:15px"><span class="muted">${t('Listepris')}</span><span class="num muted" style="text-decoration:line-through">${money(sum, o.currency)}</span></div>
+      ${pk < sum ? `<div style="font-size:15px"><span class="muted">${t('Rabat')}${o.pct ? ` (${String(o.pct).replace('.', lang() === 'en' ? '.' : ',')} %)` : ''}</span><span class="num muted">−${money(Math.round((sum - pk) * 100) / 100, o.currency)}</span></div>` : ''}` : ''}
     <div style="font-size:17px"><span><b style="font-weight:500">${t(pk !== null ? 'Pakkepris' : 'Pris i alt')}</b></span><span class="num"><b style="font-weight:500">${money(pk !== null ? pk : sum, o.currency)}</b></span></div></div>
     ${o.terms ? `<p class="muted" style="font-size:14px;white-space:pre-line">${esc(o.terms)}</p>` : ''}</section>`;
 }

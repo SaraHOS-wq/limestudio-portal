@@ -286,16 +286,27 @@ function kit(v, d) {
 const CONTENT_TYPES = ['Instagram-karrusel', 'Instagram story-serie', 'Instagram reel', 'Instagram-opslag', 'TikTok-video', 'Brugsrettigheder (organisk)', 'Whitelisting / annoncer', 'Event / deltagelse', 'Produktion af content (uden opslag)'];
 const DEAL_ST = [['udkast', 'Udkast'], ['sendt', 'Sendt til brand'], ['forhandling', 'Forhandling'], ['accepteret', 'Accepteret'], ['afvist', 'Afvist']];
 const EUR_DKK = 7.46;
-const blankDeal = () => ({ lines: [], currency: 'DKK', package: null, status: 'udkast', note: '', terms: '', show: false });
+const blankDeal = () => ({ lines: [], currency: 'DKK', package: null, disc_kind: 'none', disc_value: null, status: 'udkast', note: '', terms: '', show: false });
+const DISC = [['none', 'Ingen rabat'], ['pct', 'Rabat i %'], ['amt', 'Rabat i beløb'], ['pkg', 'Fast pakkepris']];
+// Endelig pris ud fra listepris og rabat-valget; gemmes også som deal.package, så brand-linket kender prisen
+function dealFinal(d) {
+  const sum = dealSum(d), v = toNum(d.disc_value);
+  if (d.disc_kind === 'pct' && v !== null) return Math.round(sum * (1 - v / 100) * 100) / 100;
+  if (d.disc_kind === 'amt' && v !== null) return Math.max(0, sum - v);
+  if (d.disc_kind === 'pkg' && v !== null) return v;
+  return sum;
+}
 const money = (n, cur) => (n === null || n === undefined || n === '' || isNaN(n) ? '–' : cur === 'EUR' ? '€' + Number(n).toLocaleString('da-DK', { maximumFractionDigits: 2 }) : Number(n).toLocaleString('da-DK', { maximumFractionDigits: 2 }) + ' kr.');
-const toNum = (v) => { const t = String(v ?? '').trim(); if (!t) return null; const n = Number(t.replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isFinite(n) ? n : null; };
+// "10.000 DKK", "€1.000", "10.000,-", "8.000-10.000 kr" → første tal (dansk tusindtalspunktum)
+const toNum = (v) => { if (typeof v === 'number') return isFinite(v) ? v : null; const m = String(v ?? '').match(/\d[\d.,\s]*/); if (!m) return null;
+  let t = m[0].replace(/\s/g, '').replace(/[.,]$/, ''); t = t.replace(/[.,](?=\d{3}(\D|$))/g, '').replace(',', '.'); const n = Number(t); return isFinite(n) ? n : null; };
 // Find mediekittets pris til en content-type: { n, cur, raw } eller null
 function ratePrice(rows, type) {
   const t = String(type || '').toLowerCase();
-  const key = /karrusel|carousel/.test(t) ? /karrusel|carousel/ : /stor/.test(t) ? /stor/ : /reel/.test(t) ? /reel/ : /tiktok/.test(t) ? /tiktok/ : /opslag|post/.test(t) ? /opslag|post/ : null;
+  const key = /karrusel|carousel/.test(t) ? /karrusel|carousel|karussel/ : /stor/.test(t) ? /stor/ : /reel/.test(t) ? /reel/ : /tiktok/.test(t) ? /tiktok/ : /opslag|post/.test(t) ? /opslag|post|feed|billede/ : null;
   if (!key) return null;
   let r = (rows || []).find((x) => key.test(String(x.label).toLowerCase()) && toNum(x.price) !== null);
-  if (!r && /karrusel|carousel/.test(t)) r = (rows || []).find((x) => /opslag|post/.test(String(x.label).toLowerCase()) && toNum(x.price) !== null);
+  if (!r && /karrusel|carousel/.test(t)) r = (rows || []).find((x) => /opslag|post|feed/.test(String(x.label).toLowerCase()) && toNum(x.price) !== null);
   return r ? { n: toNum(r.price), cur: /eur|€/i.test(r.price) ? 'EUR' : 'DKK', raw: r.price } : null;
 }
 const inCur = (rp, cur) => (!rp ? null : rp.cur === cur ? rp.n : cur === 'EUR' ? Math.round(rp.n / EUR_DKK / 50) * 50 : Math.round(rp.n * EUR_DKK / 100) * 100);
@@ -313,25 +324,27 @@ function readShareForm() {
   if ($('#exp')) sh.expires = Number($('#exp').value);
   if ($('[data-rl]')) sh.rateRows = [...document.querySelectorAll('[data-rl]')].map((el) => ({ label: el.value, price: document.querySelector(`[data-rp="${el.dataset.rl}"]`).value }));
   const d = sh.deal; if (!d || !$('#dcur')) return;
-  d.currency = $('#dcur').value; d.package = toNum($('#dpack').value); d.status = $('#dst').value; d.note = $('#dnote').value; d.terms = $('#dterms').value; d.show = $('#dshow').checked;
+  d.currency = $('#dcur').value; d.disc_kind = $('#dkind').value; d.disc_value = $('#dval') ? toNum($('#dval').value) : null; d.status = $('#dst').value; d.note = $('#dnote').value; d.terms = $('#dterms').value; d.show = $('#dshow').checked;
   d.lines = [...document.querySelectorAll('[data-dl]')].map((row) => ({ type: row.querySelector('[data-dt]').value, qty: Number(row.querySelector('[data-dq]').value) || 1, price: toNum(row.querySelector('[data-dp]').value) }));
+  d.package = d.disc_kind === 'none' || d.disc_value === null ? null : dealFinal(d);
 }
 function dealTotals() {
   const d = S.share.deal; const box = $('#dtot'); if (!d || !box) return;
-  const sum = dealSum(d); const pk = d.package;
+  const sum = dealSum(d); const pk = d.disc_kind !== 'none' && toNum(d.disc_value) !== null ? dealFinal(d) : null;
   document.querySelectorAll('[data-dl]').forEach((row, i) => { const l = d.lines[i]; const c = row.querySelector('[data-dsum]'); if (c && l) c.textContent = l.price === null ? '–' : money(l.price * l.qty, d.currency); });
   const final = pk !== null ? pk : sum;
   const disc = pk !== null && sum > 0 ? sum - pk : 0;
   box.innerHTML = `<div><span>Listepris (${d.lines.reduce((x, l) => x + l.qty, 0)} stk.)</span><span class="num">${money(sum, d.currency)}</span></div>
-    ${pk !== null ? `<div><span>Rabat</span><span class="num">${disc ? (disc > 0 ? '−' : '+') + money(Math.abs(disc), d.currency) + (sum ? ` (${Math.round(Math.abs(disc) / sum * 100)} %)` : '') : '–'}</span></div>` : ''}
+    ${pk !== null ? `<div><span>Rabat${d.disc_kind === 'pct' ? ' (' + String(toNum(d.disc_value)).replace('.', ',') + ' %)' : ''}</span><span class="num">${disc ? (disc > 0 ? '−' : '+') + money(Math.abs(disc), d.currency) + (sum && d.disc_kind !== 'pct' ? ` (${Math.round(Math.abs(disc) / sum * 100)} %)` : '') : '–'}</span></div>` : ''}
     <div style="font-size:15px"><span><b style="font-weight:500">Pris til brandet</b></span><span class="num"><b style="font-weight:500">${money(final, d.currency)}</b></span></div>
-    <div class="muted"><span>Sarah 80 % / Limestudio 20 %</span><span class="num">${money(Math.round(final * 0.8), d.currency)} / ${money(Math.round(final * 0.2), d.currency)}</span></div>
+    <div class="muted"><span>Sarah 80 % / Limestudio 20 % <span style="font-size:11px">(kun for dig – brandet ser det aldrig)</span></span><span class="num">${money(Math.round(final * 0.8), d.currency)} / ${money(Math.round(final * 0.2), d.currency)}</span></div>
     ${d.currency === 'EUR' ? `<div class="muted"><span>Ca. i DKK (kurs ${String(EUR_DKK).replace('.', ',')})</span><span class="num">${money(Math.round(final * EUR_DKK), 'DKK')}</span></div>` : ''}`;
 }
 function loadShareIntoForm(x, p) {
   const kit = (p.rates || []).filter((r) => r.label);
   Object.assign(S.share, { editing: x.token, brand: x.brand || '', level: x.level, media: new Set(x.media_ids), rates: !!x.show_rates, lang: x.lang || 'da', created: null,
     rateRows: (x.rates || kit).map((r) => ({ ...r })), deal: x.deal && (x.deal.lines || []).length ? { ...blankDeal(), ...x.deal, lines: x.deal.lines.map((l) => ({ ...l })) } : null });
+  const dd = S.share.deal; if (dd && (!dd.disc_kind || (dd.disc_kind === 'none' && dd.package !== null && dd.package !== undefined))) { dd.disc_kind = dd.package !== null && dd.package !== undefined ? 'pkg' : 'none'; dd.disc_value = dd.package ?? null; }
 }
 function resetShareForm() { Object.assign(S.share, { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null, rateRows: null, deal: null, editing: null }); }
 
@@ -364,9 +377,10 @@ async function shareView(v, d) {
         <input data-dq type="number" min="1" max="999" value="${esc(l.qty)}" aria-label="Antal" style="width:64px;border:1px solid #ddd;padding:6px 8px">
         <span class="muted">×</span><input data-dp inputmode="decimal" value="${l.price === null ? '' : esc(l.price)}" placeholder="Pris pr. stk." aria-label="Pris pr. stk." style="width:120px;text-align:right;border:1px solid #ddd;padding:6px 8px">
         <span data-dsum class="num" style="width:110px;text-align:right">–</span><button type="button" class="ulink" data-dlrm="${i}" aria-label="Fjern linje">×</button>
-        ${rp ? `<span class="muted" style="flex-basis:100%;font-size:12px">Mediekit: ${esc(rp.raw)}${rp.cur !== dl.currency ? ` ≈ ${money(inCur(rp, dl.currency), dl.currency)}` : ''}</span>` : ''}</div>`; }).join('') || '<p class="empty" style="padding:10px 0">Intet content valgt endnu.</p>'}</div>
+        ${rp ? `<span class="muted" style="flex-basis:100%;font-size:12px">Mediekit: ${esc(rp.raw)}${rp.cur !== dl.currency ? ` ≈ ${money(inCur(rp, dl.currency), dl.currency)}` : ''}</span>` : l.type ? `<span class="muted" style="flex-basis:100%;font-size:12px">Ingen pris for det i Mediekit – skriv den her${sh.rateRows.some((r) => toNum(r.price) !== null) ? '' : ' (Mediekit har ingen priser endnu)'}.</span>` : ''}</div>`; }).join('') || '<p class="empty" style="padding:10px 0">Intet content valgt endnu.</p>'}</div>
       <div class="row" style="gap:8px;flex-wrap:wrap">${CONTENT_TYPES.slice(0, 5).map((t) => `<button type="button" class="pill" data-dadd="${esc(t)}">+ ${esc(t.replace('Instagram ', 'IG ').replace('Instagram-', 'IG-'))}</button>`).join('')}<button type="button" class="pill" data-dadd="">+ Andet</button></div>
-      <div class="field" style="max-width:260px"><label for="dpack">Pakkepris (valgfri, i ${dl.currency})</label><input id="dpack" inputmode="decimal" value="${dl.package === null || dl.package === undefined ? '' : esc(dl.package)}" placeholder="Tom = listepris"></div>
+      <div class="row" style="gap:18px;align-items:flex-end"><div class="field" style="min-width:200px"><label for="dkind">Rabat</label><select id="dkind">${DISC.map(([k, l]) => `<option value="${k}" ${dl.disc_kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${dl.disc_kind && dl.disc_kind !== 'none' ? `<div class="field" style="min-width:180px"><label for="dval">${dl.disc_kind === 'pct' ? 'Procent' : dl.disc_kind === 'amt' ? 'Rabat i ' + dl.currency : 'Pakkepris i ' + dl.currency}</label><input id="dval" inputmode="decimal" value="${dl.disc_value === null || dl.disc_value === undefined ? '' : esc(dl.disc_value)}" placeholder="${dl.disc_kind === 'pct' ? 'Fx 10' : 'Fx 1500'}"></div>` : ''}</div>
       <div id="dtot" class="list" style="border-top:1px solid #000;margin-top:0"></div>
       <div class="field"><label for="dterms">Vilkår til brandet <span style="text-transform:none;letter-spacing:0">(vises på linket, hvis slået til)</span></label><textarea id="dterms" rows="2" maxlength="600" placeholder="Fx Inkl. 30 dages organiske brugsrettigheder. Ekskl. moms.">${esc(dl.terms || '')}</textarea></div>
       <div class="field"><label for="dnote">Interne noter <span style="text-transform:none;letter-spacing:0">(kun Limestudio)</span></label><textarea id="dnote" rows="3" maxlength="3000" placeholder="Fx Brandet spørger om pakkepris på €1.500">${esc(dl.note || '')}</textarea></div>
@@ -767,6 +781,7 @@ document.addEventListener('change', (e) => {
   }
   if (el.dataset.mid) { el.checked ? S.share.media.add(el.dataset.mid) : S.share.media.delete(el.dataset.mid); const c = el.closest('.stack').querySelector('.cap'); if (c) c.textContent = `Vælg kampagnens opslag og stories (${S.share.media.size} valgt)`; }
   if (el.id === 'showRates' || el.id === 'kitRates') { S.share.rates = el.checked; if (el.id === 'showRates') { readShareForm(); show(); } }
+  if (el.id === 'dkind') { readShareForm(); if (S.share.deal.disc_kind === 'none') S.share.deal.disc_value = null; return show(); }
   if (el.id === 'dcur') { readShareForm(); const dd = S.share.deal;
     dd.lines.forEach((l) => { const rp = ratePrice(S.share.rateRows, l.type); if (rp) l.price = inCur(rp, dd.currency); }); return show(); }
   if (el.dataset && el.dataset.dt !== undefined) { readShareForm(); const i = Number(el.closest('[data-dl]').dataset.dl); const l = S.share.deal.lines[i];
@@ -779,7 +794,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'kind') api('/profiles/' + encodeURIComponent(S.cur), { method: 'PATCH', body: { kind: el.value } }).then(async () => { S.data = {}; S.profiles = await api('/profiles'); renderChrome(); toast('Gemt'); });
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share.brand = e.target.value;
-  if (S.share.deal && e.target.closest && e.target.closest('#view .split') && (e.target.matches('[data-dq],[data-dp],#dpack'))) { readShareForm(); dealTotals(); }
+  if (S.share.deal && e.target.closest && e.target.closest('#view .split') && (e.target.matches('[data-dq],[data-dp],#dval'))) { readShareForm(); dealTotals(); }
   if (e.target.id === 'leadQ') { S.leadQ = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(() => { show(); const q = $('#leadQ'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.leadOpen) { S.leadOpen = null; show(); } });
 

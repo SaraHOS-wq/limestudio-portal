@@ -381,7 +381,8 @@ function cleanDeal(d) {
   if (!d || typeof d !== 'object') return {};
   const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.,-]/g, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? Math.round(n * 100) / 100 : null; };
   const lines = (Array.isArray(d.lines) ? d.lines : []).slice(0, 30).map((l) => ({ type: String(l.type || '').trim().slice(0, 80), qty: Math.max(1, Math.min(999, Math.round(Number(l.qty) || 1))), price: num(l.price) })).filter((l) => l.type);
-  return { lines, currency: d.currency === 'EUR' ? 'EUR' : 'DKK', package: num(d.package), status: DEAL_STATUS.includes(d.status) ? d.status : 'udkast',
+  return { lines, currency: d.currency === 'EUR' ? 'EUR' : 'DKK', package: num(d.package),
+    disc_kind: ['none', 'pct', 'amt', 'pkg'].includes(d.disc_kind) ? d.disc_kind : 'none', disc_value: typeof d.disc_value === 'number' ? d.disc_value : num(d.disc_value), status: DEAL_STATUS.includes(d.status) ? d.status : 'udkast',
     note: String(d.note || '').slice(0, 3000), terms: String(d.terms || '').slice(0, 600), show: !!d.show, updated: new Date().toISOString() };
 }
 async function shareFields(db, body) {
@@ -410,7 +411,7 @@ async function publicShare(env, token) {
     profile: { name: p.display_name || p.name || p.username, username: p.username, kind: p.kind, followers: p.followers, media_count: p.media_count, bio: p.bio, website: p.website } };
   // Content-tilbud vises kun for brandet, hvis Sara har slået "Vis på brand-linket" til (interne noter/status sendes aldrig)
   const d = share.deal || {};
-  if (d.show && Array.isArray(d.lines) && d.lines.length) base.offer = { currency: d.currency, lines: d.lines, package: d.package, terms: d.terms || '' };
+  if (d.show && Array.isArray(d.lines) && d.lines.length) base.offer = { currency: d.currency, lines: d.lines, package: d.package, pct: d.disc_kind === 'pct' ? d.disc_value : null, terms: d.terms || '' };
   if (share.level === 'kampagne') {
     const ids = new Set(share.media_ids);
     return json({ ...base, media: data.media.filter((m) => ids.has(m.id)), stories: data.stories.filter((s) => ids.has(s.id)) });
