@@ -231,7 +231,23 @@ function planView(v, d) {
 
   // ---- ét samarbejde: samme fire afsnit hver gang
   const c = plan.collabs[ci], m = model(c);
-  let h = `<div class="plan"><button type="button" class="back" data-collab="">← Alle samarbejder</button>
+  // Brief til godkendelse: indtil creatoren har sagt ja, vises samarbejdet som et tilbud/brief (samme opstilling som brand-linket)
+  const briefMode = !!(c.brief && c.gift && c.gift.kind === 'accept' && !((gifts[c.key] || {}).want === 'ja'));
+  let h = `<div class="plan"><button type="button" class="back" data-collab="">← Alle samarbejder</button>`;
+  if (briefMode) { const b = c.brief, o = b.offer || { lines: [] }, cur = o.currency || 'DKK';
+    const mny = (n) => (n === null || n === undefined ? '' : cur === 'EUR' ? '€' + Number(n).toLocaleString('da-DK') : Number(n).toLocaleString('da-DK') + ' kr.');
+    const sum = (o.lines || []).reduce((x, l) => x + (l.price || 0) * (l.qty || 1), 0), pk = o.package ?? null;
+    h += `<section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Brief fra ${esc(c.brand)} · via Limestudio</span><span class="tag">${m.status}</span></div>
+      <h1>${esc(nameOf(p))} × <em style="font-style:italic;color:var(--mid)">${esc(b.title || c.brand)}</em></h1>${b.lead ? `<span class="muted" style="font-size:15px">${esc(b.lead)}</span>` : ''}</div></section>
+    <section class="card"><span class="cap">Tilbud</span><h2>Det har ${esc(c.brand)} købt</h2><div class="list" style="border-top:1px solid #000;margin-top:0">
+      ${(o.lines || []).map((l) => `<div style="font-size:15px"><span>${l.qty} × ${esc(l.type)}</span><span class="num">${mny(l.price * l.qty)}</span></div>`).join('')}
+      ${pk !== null && sum && pk !== sum ? `<div style="font-size:15px"><span class="muted">Listepris</span><span class="num muted" style="text-decoration:line-through">${mny(sum)}</span></div><div style="font-size:15px"><span class="muted">Rabat${o.pct ? ` (${o.pct} %)` : ''}</span><span class="num muted">−${mny(sum - pk)}</span></div>` : ''}
+      <div style="font-size:17px"><span><b style="font-weight:500">${pk !== null ? 'Pakkepris' : 'Pris i alt'}</b></span><span class="num"><b style="font-weight:500">${mny(pk !== null ? pk : sum)}</b></span></div></div>
+      ${c.pay && (c.pay.rows || []).length ? `<div class="list" style="border-top:1px solid #000;margin-top:14px"><div class="muted" style="font-size:12px"><span>Sådan fordeles honoraret</span><span class="row" style="gap:0"><span style="width:100px;text-align:right">EUR</span><span style="width:110px;text-align:right">DKK</span></span></div>${c.pay.rows.map((x) => `<div style="font-size:15px${x.bold ? ';font-weight:500' : ''}"><span>${esc(x.label)}</span><span class="row" style="gap:0"><span class="num" style="width:100px;text-align:right">${esc(x.eur || '')}</span><span class="num" style="width:110px;text-align:right">${esc(x.dkk || '')}</span></span></div>`).join('')}</div>` : ''}
+      ${c.pay && c.pay.note ? `<p class="muted" style="font-size:13px">${esc(c.pay.note)}</p>` : ''}</section>
+    ${(b.points || []).length ? `<section class="card"><span class="cap">Brief</span><h2>Det ønsker ${esc(c.brand)}</h2><ul class="musts">${b.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+    ${(b.about || []).length ? `<section class="card"><span class="cap">Læs om brandet her</span><h2>Om ${esc(c.brand)}</h2>${b.about.map((x) => `<p style="font-size:15px">${esc(x)}</p>`).join('')}</section>` : ''}`;
+  } else h += `
   <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
     <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>`;
   if (admin()) h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center"><div class="stack" style="gap:2px"><span class="cap">Kun admin</span><b>${c.visible ? 'Synlig for creatoren' : 'Skjult for creatoren'}</b><span class="muted" style="font-size:13px">${c.visible ? 'Creatoren kan se samarbejdet i sin portal.' : 'Kun du kan se samarbejdet. Slå det til, når creatoren må se det.'}</span></div><button type="button" class="btn ${c.visible ? '' : 'lime'}" data-cvis="${esc(c.key)}" data-on="${c.visible ? 0 : 1}">${c.visible ? 'Skjul for creator' : 'Gør synlig for creator'}</button></div></section>`;
@@ -253,6 +269,7 @@ function planView(v, d) {
         <label class="stack" style="gap:6px"><b>Kommentar</b> <span class="muted" style="font-size:13px">Valgfrit</span><textarea name="note" rows="2" placeholder="${accept ? 'Fx spørgsmål eller ønsker til briefen' : 'Fx hvis du er i tvivl om størrelsen'}">${esc((a && a.note) || '')}</textarea></label>
         <div class="row" style="gap:10px"><button type="submit" class="btn lime">Send svar</button>${a ? `<button type="button" class="ubtn" data-gedit="">Fortryd</button>` : ''}</div></form>`}
     </section>`; }
+  if (briefMode) { h += `<p class="muted" style="font-size:13px">Spørgsmål til briefen? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`; v.innerHTML = h; return; }
   // Til Limestudio: karruseller, der venter på godkendelse
   if (admin()) { const wait = m.all.filter((x) => (revs[x.key] || {}).status === 'afventer');
     if (wait.length) h += `<section class="card warn"><h2>Venter på din godkendelse</h2>${wait.map((x) => check(x)).join('')}</section>`; }
