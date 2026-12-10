@@ -269,6 +269,7 @@ function planView(v, d) {
   // 3. Honorar (kun hvis samarbejdet har en honoraraftale)
   if (c.pay) h += `<section class="card"><span class="cap">3 · Honorar</span><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2>Det får du</h2><b style="font-size:26px;font-weight:400;letter-spacing:-.02em">${esc(c.pay.amount)}</b></div>
     ${c.pay.note ? `<p class="muted" style="font-size:14px">${esc(c.pay.note)}</p>` : ''}
+    ${(c.pay.rows || []).length ? `<div class="list" style="border-top:1px solid #000;margin-top:0"><div class="muted" style="font-size:12px"><span>&nbsp;</span><span class="row" style="gap:0"><span style="width:110px;text-align:right">EUR</span><span style="width:110px;text-align:right">DKK</span></span></div>${c.pay.rows.map((x) => `<div style="font-size:15px${x.bold ? ';font-weight:500' : ''}"><span>${esc(x.label)}</span><span class="row" style="gap:0"><span class="num" style="width:110px;text-align:right">${esc(x.eur || '')}</span><span class="num" style="width:110px;text-align:right">${esc(x.dkk || '')}</span></span></div>`).join('')}</div>` : ''}
     <div>${(c.pay.steps || []).map((x) => `<div class="trip"><span><b>${esc(x.when)}</b></span><span class="muted">${esc(x.text)}</span></div>`).join('')}</div>
     ${c.pay.small ? `<p class="muted" style="font-size:13px">${esc(c.pay.small)}</p>` : ''}</section>`;
   // Dokumenter (kontrakter)
