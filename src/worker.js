@@ -810,7 +810,7 @@ async function filesApi(request, env, url, session) {
     if (!want) return json({ error: 'Vælg om du ønsker den' }, 400);
     const who = isAdmin ? 'Limestudio' : (session.user.name || session.user.email), at = new Date().toISOString();
     const ans = { want, note: String(b.note || '').trim().slice(0, 500), who, at };
-    if (want === 'ja') {
+    if (want === 'ja' && (c.gift.options || []).length) {
       const i = Number(b.option), o = (c.gift.options || [])[i];
       if (!o) return json({ error: 'Vælg en farve' }, 400);
       if (!(o.sizes || []).includes(b.size)) return json({ error: 'Vælg en størrelse' }, 400);
