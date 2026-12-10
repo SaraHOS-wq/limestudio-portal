@@ -799,6 +799,30 @@ async function filesApi(request, env, url, session) {
     await db.setMeta('reviews:' + id, all);
     return json(all);
   }
+  // Gaver uden forpligtelser: creatoren svarer ja/nej og vælger farve + størrelse (meta gift:<profil> = { [samarbejde]: svar })
+  if (rest === '/gifts' && method === 'GET') return json((await db.getMeta('gift:' + id)) || {});
+  if ((r = rest.match(/^\/gift\/([^/]+)$/)) && method === 'POST') {
+    const key = decodeURIComponent(r[1]);
+    const c = (vplan.collabs || []).find((x) => x.key === key && x.gift);
+    if (!c) return json({ error: 'Ikke fundet' }, 404);
+    const b = await request.json().catch(() => ({}));
+    const want = b.want === 'ja' || b.want === 'nej' ? b.want : null;
+    if (!want) return json({ error: 'Vælg om du ønsker den' }, 400);
+    const who = isAdmin ? 'Limestudio' : (session.user.name || session.user.email), at = new Date().toISOString();
+    const ans = { want, note: String(b.note || '').trim().slice(0, 500), who, at };
+    if (want === 'ja') {
+      const i = Number(b.option), o = (c.gift.options || [])[i];
+      if (!o) return json({ error: 'Vælg en farve' }, 400);
+      if (!(o.sizes || []).includes(b.size)) return json({ error: 'Vælg en størrelse' }, 400);
+      Object.assign(ans, { option: i, model: o.model, color: o.color, size: b.size });
+    }
+    const all = (await db.getMeta('gift:' + id)) || {};
+    ans.log = [...((all[key] || {}).log || []), { want, color: ans.color || '', size: ans.size || '', who, at }].slice(-20);
+    all[key] = ans;
+    await db.setMeta('gift:' + id, all);
+    if (c.gift.task) await db.setDone(id, c.gift.task, true);
+    return json({ gifts: all, done: (await db.getMeta('done:' + id)) || [] });
+  }
   // Link til det færdige opslag (fx Instagram) – opgaven krydses af
   if ((r = rest.match(/^\/link\/([^/]+)$/)) && (method === 'POST' || method === 'DELETE')) {
     const task = decodeURIComponent(r[1]);

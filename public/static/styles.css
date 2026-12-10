@@ -297,3 +297,19 @@ html.in-hos .psync{display:inline-flex;align-items:center;gap:12px;margin-left:a
   .lstage{display:none}
 }
 .ltr{padding-left:10px}.ltr.late .lcell.lred{font-weight:500}
+/* Gave uden forpligtelser: vælg farve (billeder) og størrelse */
+.gift .gopts{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+.gopt{position:relative;display:flex;flex-direction:column;gap:2px;padding:8px;border:1px solid var(--line);cursor:pointer;background:#fff;font-size:14px}
+.gopt img{width:100%;aspect-ratio:32/42;object-fit:cover;background:#f4f4f4;margin-bottom:6px}
+.gopt input{position:absolute;opacity:0;pointer-events:none}
+.gopt:has(input:checked){border:2px solid var(--lime);padding:7px}
+.gopt:has(input:checked)::after{content:'✓';position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;background:var(--lime);display:grid;place-items:center;font-size:13px}
+.gopt:has(input:focus-visible){outline:2px solid #000}
+.gwant{gap:10px}
+.choice2{display:flex;align-items:center;gap:8px;padding:10px 16px;border:1px solid var(--line);cursor:pointer;font-size:15px}
+.choice2:has(input:checked){border-color:#000;background:var(--soft)}
+.gift select,.gift textarea{font:inherit;padding:8px;border:1px solid var(--line);background:#fff}
+.gift .rnote{font-size:14px;padding:8px 10px;background:#e7f6d5;border-radius:6px}
+.gift .ubtn{border:0;background:none;padding:4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px}
+.gift .uacts{display:flex;gap:14px}
+.gift [hidden]{display:none!important}

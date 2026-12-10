@@ -154,6 +154,9 @@ function planView(v, d) {
   S.rev = S.rev || {};
   if (plan && S.rev[p.id] === undefined) { S.rev[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/reviews').then((x) => { S.rev[p.id] = x; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.rev[p.id] = {}; }); }
   const revs = S.rev[p.id] || {};
+  S.gift = S.gift || {};
+  if (plan && S.gift[p.id] === undefined && (plan.collabs || []).some((c) => c.gift)) { S.gift[p.id] = null; api('/files/' + encodeURIComponent(p.id) + '/gifts').then((x) => { S.gift[p.id] = x; if (S.tab === 'plan' && S.cur === p.id) show(); }).catch(() => { S.gift[p.id] = {}; }); }
+  const gifts = S.gift[p.id] || {};
   const RS = { kladde: ['Kladde', ''], afventer: ['Til godkendelse', 'on'], godkendt: ['Godkendt', 'on'], rettelser: ['Rettelser', ''] };
   if (!plan || !(plan.collabs || []).length) { v.innerHTML = `<div class="plan wide"><div class="stack"><span class="cap">Samarbejder</span><h1>${esc(nameOf(p))}</h1></div><p class="empty">Ingen kommende samarbejder endnu.</p>${wishBlock(p)}</div>`; return; }
   const today = new Date().toISOString().slice(0, 10), nowYm = today.slice(0, 7);
@@ -230,6 +233,24 @@ function planView(v, d) {
   <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
     <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>`;
   if (admin()) h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center"><div class="stack" style="gap:2px"><span class="cap">Kun admin</span><b>${c.visible ? 'Synlig for creatoren' : 'Skjult for creatoren'}</b><span class="muted" style="font-size:13px">${c.visible ? 'Creatoren kan se samarbejdet i sin portal.' : 'Kun du kan se samarbejdet. Slå det til, når creatoren må se det.'}</span></div><button type="button" class="btn ${c.visible ? '' : 'lime'}" data-cvis="${esc(c.key)}" data-on="${c.visible ? 0 : 1}">${c.visible ? 'Skjul for creator' : 'Gør synlig for creator'}</button></div></section>`;
+  // Gave uden forpligtelser: billeder af mulighederne + svar (ja/nej, farve, størrelse)
+  if (c.gift) { const g = c.gift, a = gifts[c.key], editing = S.giftEdit === c.key || !a, opts = g.options || [];
+    const groups = [...new Set(opts.map((o) => o.model))];
+    const pick = (o, i) => `<label class="gopt"><input type="radio" name="opt" value="${i}" ${a && a.option === i ? 'checked' : ''} ${editing ? '' : 'disabled'}><img src="${esc(o.img)}" alt="${esc(o.model + ' · ' + o.color)}" loading="lazy"><b>${esc(o.color)}</b><span class="muted">Str. ${esc(o.sizes.join(', '))}</span></label>`;
+    const gallery = groups.map((gm) => `<div class="stack" style="gap:8px"><span class="cap">${esc(gm)}</span><div class="gopts">${opts.map((o, i) => (o.model === gm ? pick(o, i) : '')).join('')}</div></div>`).join('');
+    const ansTxt = a ? (a.want === 'ja' ? `<b>Ja tak</b> · ${esc(a.model)} · ${esc(a.color)} · str. ${esc(a.size)}` : '<b>Nej tak</b>') : '';
+    const sel = a && a.option != null ? opts[a.option] : null;
+    h += `<section class="card gift"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><span class="stack" style="gap:4px"><span class="cap">Gave · uden forpligtelser</span><h2>${esc(g.question || 'Ønsker du den?')}</h2></span>${a ? `<span class="tag on">Svar sendt</span>` : `<span class="tag">Afventer svar</span>`}</div>
+      ${g.intro ? `<p style="font-size:15px">${esc(g.intro)}</p>` : ''}
+      ${admin() ? `<p class="notice">${a ? `${esc(a.who === 'Limestudio' ? 'Udfyldt af Limestudio' : 'Svar fra ' + a.who)}: ${ansTxt}${a.note ? ` · “${esc(a.note)}”` : ''} <span class="muted">· ${dDate(a.at)}</span>` : 'Intet svar endnu.'}</p>` : ''}
+      ${!editing ? `<p class="rnote ok">Dit svar: ${ansTxt}${a.note ? ` · “${esc(a.note)}”` : ''}</p>${a.want === 'ja' && sel ? `<div class="gopts">${pick(sel, a.option)}</div>` : ''}<div class="uacts" style="margin:0"><button type="button" class="ubtn" data-gedit="${esc(c.key)}">Ret svar</button></div>`
+      : `<form class="stack" style="gap:16px" data-gift="${esc(c.key)}">
+        <div class="row gwant"><label class="choice2"><input type="radio" name="want" value="ja" ${!a || a.want === 'ja' ? 'checked' : ''}> Ja tak</label><label class="choice2"><input type="radio" name="want" value="nej" ${a && a.want === 'nej' ? 'checked' : ''}> Nej tak</label></div>
+        <div class="gyes stack" style="gap:16px" ${a && a.want === 'nej' ? 'hidden' : ''}><div class="stack" style="gap:6px"><b>1 · Vælg farve</b></div>${gallery}
+        <label class="stack" style="gap:6px;max-width:260px"><b>2 · Vælg størrelse</b><select name="size" data-gsize="${esc(c.key)}">${sel ? sel.sizes.map((z) => `<option ${a.size === z ? 'selected' : ''}>${esc(z)}</option>`).join('') : '<option value="">Vælg farve først</option>'}</select></label></div>
+        <label class="stack" style="gap:6px"><b>Kommentar</b> <span class="muted" style="font-size:13px">Valgfrit</span><textarea name="note" rows="2" placeholder="Fx hvis du er i tvivl om størrelsen">${esc((a && a.note) || '')}</textarea></label>
+        <div class="row" style="gap:10px"><button type="submit" class="btn lime">Send svar</button>${a ? `<button type="button" class="ubtn" data-gedit="">Fortryd</button>` : ''}</div></form>`}
+    </section>`; }
   // Til Limestudio: karruseller, der venter på godkendelse
   if (admin()) { const wait = m.all.filter((x) => (revs[x.key] || {}).status === 'afventer');
     if (wait.length) h += `<section class="card warn"><h2>Venter på din godkendelse</h2>${wait.map((x) => check(x)).join('')}</section>`; }
@@ -665,6 +686,7 @@ document.addEventListener('click', async (e) => {
   if (ds.ldel) { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.ldel), { method: 'DELETE' }); S.up[S.cur].links = r.links; toast('Link fjernet'); return show(); }
   if (ds.fdel) { const [k, f] = ds.fdel.split('|'); if (!confirm('Slet filen?')) return; await api('/files/' + encodeURIComponent(S.cur) + '/c/' + encodeURIComponent(k) + '/' + encodeURIComponent(f), { method: 'DELETE' });
     S.up[S.cur].files = S.up[S.cur].files.filter((x) => !(x.task === k && x.f === f)); toast('Filen er slettet'); return show(); }
+  if (ds.gedit !== undefined) { S.giftEdit = ds.gedit || null; return show(); }
   if (ds.cvis) { const on = ds.on === '1'; if (on && !confirm('Gør samarbejdet synligt for creatoren?')) return;
     try { const r = await api('/plan-visible/' + encodeURIComponent(S.cur), { method: 'POST', body: { key: ds.cvis, on } }); S.data[S.cur].plan = r.plan; toast(on ? 'Synlig for creatoren' : 'Skjult for creatoren'); } catch (err) { toast(err.message); }
     return show(); }
@@ -762,6 +784,14 @@ document.addEventListener('submit', async (e) => {
       else { const w = await api('/wishes/' + encodeURIComponent(id), { method: 'PATCH', body: b }); S.wishes = S.wishes.map((x) => (x.id === id ? w : x)); S.leadCol = w.status; }
       S.leadOpen = null; toast('Gemt'); show(); } catch (err) { toast(err.message); btn.disabled = false; }
     return; }
+  const gf = e.target.closest('form[data-gift]');
+  if (gf) { e.preventDefault(); const want = (gf.querySelector('input[name=want]:checked') || {}).value, opt = gf.querySelector('input[name=opt]:checked');
+    if (want === 'ja' && !opt) return toast('Vælg en farve');
+    if (want === 'ja' && !gf.size.value) return toast('Vælg en størrelse');
+    const btn = gf.querySelector('button[type=submit]'); btn.disabled = true;
+    try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/gift/' + encodeURIComponent(gf.dataset.gift), { method: 'POST', body: { want, option: opt ? Number(opt.value) : null, size: gf.size.value, note: gf.note.value } });
+      S.gift[S.cur] = r.gifts; S.data[S.cur].done = r.done; S.giftEdit = null; toast(want === 'ja' ? 'Tak! Dit svar er sendt til Limestudio' : 'Tak for svaret'); show(); } catch (err) { toast(err.message); btn.disabled = false; }
+    return; }
   const f = e.target.closest('form[data-sign]');
   if (!f) return;
   e.preventDefault();
@@ -779,6 +809,9 @@ document.addEventListener('change', (e) => {
       .catch(() => { el.checked = !on; toast('Kunne ikke gemme – prøv igen'); });
     return;
   }
+  if (el.name === 'opt' || el.name === 'want') { const gf = el.closest('form[data-gift]'); if (gf) { const c = ((S.data[S.cur].plan || {}).collabs || []).find((x) => x.key === gf.dataset.gift);
+    if (el.name === 'want') gf.querySelector('.gyes').hidden = el.value === 'nej';
+    if (el.name === 'opt' && c) { const o = c.gift.options[Number(el.value)]; gf.size.innerHTML = o.sizes.length > 1 ? '<option value="">Vælg størrelse</option>' + o.sizes.map((z) => `<option>${esc(z)}</option>`).join('') : `<option>${esc(o.sizes[0])}</option>`; } } return; }
   if (el.dataset.mid) { el.checked ? S.share.media.add(el.dataset.mid) : S.share.media.delete(el.dataset.mid); const c = el.closest('.stack').querySelector('.cap'); if (c) c.textContent = `Vælg kampagnens opslag og stories (${S.share.media.size} valgt)`; }
   if (el.id === 'showRates' || el.id === 'kitRates') { S.share.rates = el.checked; if (el.id === 'showRates') { readShareForm(); show(); } }
   if (el.id === 'dkind') { readShareForm(); if (S.share.deal.disc_kind === 'none') S.share.deal.disc_value = null; return show(); }
