@@ -141,7 +141,7 @@ window.LSStrategy = (() => {
     const cities = aud.filter((a) => a.dim === 'city').slice(0, 5).map((a) => a.name.split(',')[0]);
     const ga = aud.filter((a) => a.dim === 'gender_age');
     const ages = {}; let women = 0, gtot = 0;
-    for (const a of ga) { const [g, age] = String(a.name).split('.'); if (age) ages[age] = (ages[age] || 0) + a.size; gtot += a.size; if (g === 'F') women += a.size; }
+    for (const a of ga) { const [g, age] = String(a.name).split('.'); if (age) ages[age] = (ages[age] || 0) + a.size; if (g === 'F' || g === 'M') gtot += a.size; if (g === 'F') women += a.size; }
     const topAge = Object.entries(ages).sort((a, b) => b[1] - a[1])[0];
 
     // Tempo: opslag pr. uge de seneste 30 dage
@@ -266,7 +266,7 @@ window.LSStrategy = (() => {
     <section class="sg-grid">
       <div class="panel stack" style="gap:10px"><h2>Målgruppen</h2>
         ${a.aud.dkShare !== null ? `<div class="sg-big">${pct(a.aud.dkShare)}<small>følgere i Danmark</small></div>` : '<p class="muted">Publikumsdata kommer, når Instagram har nok følgere at måle på.</p>'}
-        <p class="muted" style="margin:0">${[a.aud.cities.length ? 'Byer: ' + esc(a.aud.cities.join(', ')) : '', a.aud.women !== null ? `${pct(a.aud.women)} kvinder` : '', a.aud.topAge ? `største aldersgruppe ${esc(a.aud.topAge)} år` : ''].filter(Boolean).join(' · ')}</p>
+        <p class="muted" style="margin:0">${[a.aud.cities.length ? 'Byer: ' + esc(a.aud.cities.join(', ')) : '', a.aud.women !== null ? `${pct(a.aud.women)} kvinder (af dem med oplyst køn)` : '', a.aud.topAge ? `største aldersgruppe ${esc(a.aud.topAge)} år` : ''].filter(Boolean).join(' · ')}</p>
         ${a.aud.countries.length > 1 ? `<p class="muted" style="margin:0;font-size:13px">${a.aud.countries.map((c) => `${esc(c.name)} ${pct(c.size / a.aud.ctot)}`).join(' · ')}</p>` : ''}</div>
       <div class="panel stack" style="gap:8px"><h2>Det siger dataene</h2><ul class="sg-list">${insights(a).map((x) => `<li>${x}</li>`).join('')}</ul></div>
     </section>
