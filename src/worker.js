@@ -5,6 +5,7 @@ import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import FILES from './files.generated.js';
 import PLANS from './plans.js';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import Anthropic from '@anthropic-ai/sdk';
 
 const serve = (file) => {
   const f = FILES[file];
@@ -850,7 +851,7 @@ async function adminApi(request, env, url) {
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
-  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'leads', 'signups', 'dashboard', 'profile', 'plan', 'kit', 'share', 'users'] });
+  if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'leads', 'signups', 'dashboard', 'strategy', 'profile', 'plan', 'kit', 'share', 'users'] });
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
   const SECTIONS = ['dashboard', 'profile', 'plan', 'kit'];
   const cleanUser = (b) => ({ profiles: Array.isArray(b.profiles) ? b.profiles.map(String) : undefined,
@@ -906,6 +907,12 @@ async function adminApi(request, env, url) {
     if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = await planFor(db, id, true); d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
     if (method === 'PATCH') { await db.updateProfile(decodeURIComponent(m[1]), body); return json({ ok: true }); }
   }
+  // Content strategi (kun admin): seneste AI-plan pr. profil, og POST skriver en ny
+  if ((m = path.match(/^\/strategy\/([^/]+)\/ai$/))) {
+    const id = decodeURIComponent(m[1]);
+    if (method === 'GET') return json((await db.getMeta('strategy-ai:' + id)) || { ai: !!env.ANTHROPIC_API_KEY });
+    if (method === 'POST') { try { return json(await strategyAi(env, db, id)); } catch (e) { return json({ error: e.message || 'Fejl' }, e.status || 500); } }
+  }
   if (path === '/shares' && method === 'GET') return json(await db.listShares(url.searchParams.get('profile')));
   if (path === '/shares' && method === 'POST') {
     const token = randomToken(12);
@@ -920,6 +927,63 @@ async function adminApi(request, env, url) {
   }
   if ((m = path.match(/^\/shares\/([^/]+)$/)) && method === 'DELETE') { await db.deleteShare(m[1]); return json({ ok: true }); }
   return json({ error: 'Ukendt' }, 404);
+}
+
+/* ------------------------------------------------------------------ */
+/* Content strategi med AI (kun admin, kun hvis ANTHROPIC_API_KEY er sat) */
+/* ------------------------------------------------------------------ */
+const STRAT_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['summary', 'plan', 'hooks'],
+  properties: {
+    summary: { type: 'string' },
+    plan: { type: 'array', items: { type: 'object', additionalProperties: false,
+      required: ['day', 'time', 'format', 'theme', 'goal', 'hook', 'outline', 'caption', 'cta', 'why'],
+      properties: { day: { type: 'string' }, time: { type: 'string' }, format: { type: 'string' }, theme: { type: 'string' }, goal: { type: 'string' },
+        hook: { type: 'string' }, outline: { type: 'string' }, caption: { type: 'string' }, cta: { type: 'string' }, why: { type: 'string' } } } },
+    hooks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text', 'based_on'],
+      properties: { text: { type: 'string' }, based_on: { type: 'string' } } } },
+  },
+};
+const DK_DAYS = ['søndag', 'mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag'];
+async function strategyAi(env, db, id) {
+  if (!env.ANTHROPIC_API_KEY) throw Object.assign(new Error('AI er ikke slået til endnu. Tilføj hemmeligheden ANTHROPIC_API_KEY på limestudio-portal i Cloudflare (Settings → Variables and Secrets). Den automatiske plan nedenfor virker uden.'), { status: 400 });
+  const d = await db.profileData(id, 90);
+  if (!d) throw Object.assign(new Error('Profilen findes ikke'), { status: 404 });
+  const p = d.profile;
+  const score = (m) => { const r = m.reach || m.views || 0; return r ? ((m.likes || 0) + 2 * (m.comments || 0) + 3 * (m.saved || 0) + 4 * (m.shares || 0)) / r : 0; };
+  const posts = d.media.filter((m) => m.reach || m.views).map((m) => ({ date: (m.ts || m.date || '').slice(0, 16), format: m.product === 'REELS' ? 'Reel' : m.type === 'CAROUSEL_ALBUM' ? 'Karrusel' : 'Billede',
+    caption: un(m.caption || '').slice(0, 400), reach: m.reach, saved: m.saved, shares: m.shares, likes: m.likes, comments: m.comments,
+    avg_watch_sek: m.avg_watch ? Math.round(m.avg_watch / 100) / 10 : null, skip_rate: m.skip_rate, engagement_score: Math.round(score(m) * 1000) / 1000 }));
+  const top = [...posts].sort((a, b) => b.reach * (1 + 10 * b.engagement_score) - a.reach * (1 + 10 * a.engagement_score));
+  const aud = { lande: d.audience.filter((a) => a.dim === 'country').slice(0, 8), byer: d.audience.filter((a) => a.dim === 'city').slice(0, 8), køn_alder: d.audience.filter((a) => a.dim === 'gender_age').slice(0, 10) };
+  const start = new Date(Date.now() + 864e5);
+  const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(start.getTime() + i * 864e5); return `${DK_DAYS[x.getUTCDay()]} ${x.getUTCDate()}/${x.getUTCMonth() + 1}`; });
+  const brand = p.kind === 'Brand';
+  const system = `Du er en skarp dansk Instagram-strateg for Limestudio / House of Share. Du skriver altid på dansk.
+Du laver datadrevne 7-dages content-planer, der får kontoen til at vokse med fokus på DANSKE følgere. Brug kun de tal, du får – opfind aldrig data.
+Hooks skal være korte (max ca. 12 ord), konkrete, skrevet til at stå som tekst i første sekund af en reel eller på første slide, og bygge på mønstrene i kontoens bedst performende opslag (tema, tone, format, gem og delinger vejer tungest).
+${brand ? 'Kontoen er et brand: House of Share udlejer designerkjoler via app og showroom i København. Målet er nye danske følgere og flere lejere.' : 'Kontoen er en creator. Hold hendes egen tone og æstetik, men gør indholdet mere relevant for danske følgere (fx dansk tekst på skærmen, danske steder, dansk hverdag og sæson).'}
+Tider skal være dansk tid (HH:MM). Svar kun med JSON efter skemaet.`;
+  const user = `Konto: ${p.display_name || p.name || p.username} (@${p.username}), ${p.followers} følgere, type: ${p.kind}.
+Publikum (Instagram, følgere): ${JSON.stringify(aud)}
+Opslag og reels de seneste 90 dage, bedste først (dato i UTC):
+${JSON.stringify(top.slice(0, 25))}
+Lav en plan for disse 7 dage: ${days.join(', ')}. Brug "day" som fx "${days[0]}".
+For hver dag: format (Reel/Karrusel/Billede/Stories), tema, mål (Rækkevidde/Gem/Delinger/Nye følgere/Engagement), hook, outline (hvad der skal optages/vises, 1-3 sætninger), caption (kort, dansk), cta og why (én sætning om hvilke data/opslag det bygger på).
+Giv også 15 ekstra hooks i "hooks", hver med based_on = hvilket af de bedste opslag eller hvilket mønster den bygger på.
+"summary": 3-4 sætninger om hvad dataene viser og den vigtigste ændring for at vokse blandt danske følgere.`;
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const res = await client.beta.messages.create({
+    model: 'claude-opus-5-5', max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: STRAT_SCHEMA } },
+    system, messages: [{ role: 'user', content: user }],
+  });
+  if (res.stop_reason === 'refusal') throw Object.assign(new Error('AI afviste at lave planen. Prøv igen.'), { status: 502 });
+  const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  let out; try { out = JSON.parse(text); } catch (_) { throw Object.assign(new Error('AI svarede ikke i det rigtige format. Prøv igen.'), { status: 502 }); }
+  const saved = { ...out, at: new Date().toISOString(), model: res.model };
+  await db.setMeta('strategy-ai:' + id, saved);
+  return saved;
 }
 
 /* ------------------------------------------------------------------ */

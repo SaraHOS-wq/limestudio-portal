@@ -10,6 +10,7 @@ const files = {
   '/static/styles.css': ['public/static/styles.css', 'text/css; charset=utf-8'],
   '/static/common.js': ['public/static/common.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['public/static/app.js', 'text/javascript; charset=utf-8'],
+  '/static/strategy.js': ['public/static/strategy.js', 'text/javascript; charset=utf-8'],
   '/static/brand.js': ['public/static/brand.js', 'text/javascript; charset=utf-8'],
   '/static/manifest.webmanifest': ['public/static/manifest.webmanifest', 'application/manifest+json'],
   '/static/icon-180.png': ['public/static/icon-180.png', 'image/png', 'b64'],

@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null, rateRows: null, deal: null, editing: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['strategy', 'Content strategi'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
 const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
 // Portalen kan også køre inde i HOS Studio under /creator – alle API-kald og links skal have samme forstavelse
@@ -73,6 +73,7 @@ async function show() {
   if (S.tab === 'overview') return overview(v);
   v.innerHTML = '<p class="muted">Henter …</p>';
   const d = await getData(S.cur);
+  if (S.tab === 'strategy') return admin() && window.LSStrategy ? window.LSStrategy.view(v, d, { api, toast, nameOf, current: () => S.cur }) : (v.innerHTML = '<p class="muted">Ikke tilgængelig.</p>');
   ({ dashboard, profile: profileView, plan: planView, kit, share: shareView })[S.tab](v, d);
 }
 
@@ -102,7 +103,7 @@ function dashboard(v, d) {
   <section class="head"><div class="stack"><span class="cap">${esc(p.kind)} · Instagram</span><h1>${esc(nameOf(p))}</h1><span class="muted">@${esc(p.username)} · ${fmt(p.followers)} følgere · ${fmt(p.media_count)} opslag ·
       ${admin() ? `<select id="kind" aria-label="Type" style="border:0;border-bottom:1px solid #ccc;background:none;font-size:14px">${['Creator', 'Brand'].map((k) => `<option ${p.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select>` : ''}</span></div>
     <div class="row">${[7, 30, 90].map((n) => `<button type="button" class="pill ${S.range === n ? 'on' : ''}" data-range="${n}">${n} dage</button>`).join('')}
-      <button type="button" class="btn lime" data-tab="share">Del med brand →</button></div></section>
+      ${admin() ? '<button type="button" class="btn" data-tab="strategy">Content strategi →</button>' : ''}<button type="button" class="btn lime" data-tab="share">Del med brand →</button></div></section>
   <section class="kpis">
     <div class="kpi"><span class="cap">Følgere</span><b>${fmt(p.followers)}</b><span>+${fmt(s.newf)} på ${S.range} dage</span></div>
     <div class="kpi"><span class="cap">Rækkevidde</span><b>${fmt(s.reach)}</b><span class="muted" style="color:var(--mid)">Summen af daglig rækkevidde</span></div>
