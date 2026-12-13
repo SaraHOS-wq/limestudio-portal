@@ -272,6 +272,7 @@ window.LSStrategy = (() => {
     </section>
     ${cal.length ? `<section class="panel"><h2>Aktuelt i Danmark de næste 3 uger</h2><p style="margin:6px 0 0">${cal.map(([dt, n]) => `<span class="tag" style="margin:0 6px 6px 0;display:inline-block">${dt.getDate()}. ${MONTHS[dt.getMonth()]} · ${esc(n)}</span>`).join('')}</p></section>` : ''}
     ${ai ? aiBlock(ai) : ''}
+    <section class="stack" id="sgTrends" style="gap:12px"></section>
     <section class="stack" style="gap:12px"><div class="head"><h2>7-dages plan ${ai ? '<span class="muted" style="font-size:14px">· automatisk udgave</span>' : ''}</h2><span class="muted" style="font-size:13px">Tider er dansk tid. ★ = dine stærkeste dage.</span></div>
       <div class="sg-days">${b.plan.map((x) => `<article class="sg-day ${x.strong ? 'on' : ''}">
         <div class="sg-dh"><b>${x.strong ? '★ ' : ''}${esc(D(x.date))}</b><span>kl. ${esc(x.time)}</span></div>
@@ -296,7 +297,68 @@ window.LSStrategy = (() => {
     v.querySelector('#sgCopy').onclick = () => copy(planText(a, b, ai), ctx);
     v.querySelector('#sgAi').onclick = () => runAi(v, d, ctx, pid);
     v.querySelectorAll('[data-sgcopy]').forEach((el) => { el.onclick = () => copy(el.dataset.sgcopy, ctx); });
+    trends(v.querySelector('#sgTrends'), ctx, pid);
     if (st.ai[pid] === undefined && !st.aiBusy) { st.ai[pid] = null; ctx.api('/strategy/' + encodeURIComponent(pid) + '/ai').then((x) => { if (x && x.plan) { st.ai[pid] = x; if (document.body.contains(v) && ctx.current() === pid) view(v, d, ctx); } }).catch(() => {}); }
+  }
+
+  /* ---------------- Trender lige nu (hashtag-radar) ---------------- */
+  // Henter top-opslag på hashtags via Metas officielle Hashtag Search (kræver IG_GRAPH_TOKEN på portalen).
+  const tr = {}; // pr. profil: { data, busy, err, edit, filter }
+  const hookOf = (c) => { const line = String(c || '').split(/\n/).map((x) => x.replace(/#[\p{L}\p{N}_]+/gu, '').replace(/\s+/g, ' ').trim()).find((x) => x.length > 2) || ''; return line.length > 140 ? line.slice(0, 137).trim() + '…' : line; };
+  const ago = (ts) => { const h = Math.max(1, Math.round((Date.now() - Date.parse(ts)) / 3600e3)); return h < 48 ? h + ' t siden' : Math.round(h / 24) + ' dage siden'; };
+  function trends(el, ctx, pid) {
+    if (!el) return;
+    const t = tr[pid] || (tr[pid] = { data: null, busy: false, err: '', edit: false, filter: '', all: false });
+    const rerender = () => { if (document.body.contains(el) && ctx.current() === pid) trends(el, ctx, pid); };
+    const load = (method) => {
+      t.busy = true; t.err = ''; rerender();
+      ctx.api('/trends/' + encodeURIComponent(pid) + (method ? '' : '?auto=1'), method ? { method } : undefined)
+        .then((x) => { t.data = x; }).catch((e) => { t.err = e.message; }).finally(() => { t.busy = false; rerender(); });
+    };
+    if (!t.data && !t.busy && !t.err) { load(); }
+    const x = t.data || {};
+    const tags = x.tags || [];
+    const links = `<span class="muted" style="font-size:13px">Se også: ${tags.slice(0, 4).map((g) => `<a href="https://www.instagram.com/explore/tags/${encodeURIComponent(g)}/" target="_blank" rel="noopener">#${esc(g)}</a>`).join(' · ')}${tags.length ? ' · ' : ''}<a href="https://ads.tiktok.com/business/creativecenter/inspiration/popular/hashtag/pc/en?region=DK&period=7" target="_blank" rel="noopener">TikTok-trends i Danmark</a></span>`;
+    const tagEditor = `<div class="panel stack" style="gap:8px"><label class="cap" for="sgTags">Hashtags at holde øje med (uden #, adskilt af komma, max 15)</label>
+      <textarea id="sgTags" rows="2" style="width:100%">${esc(tags.join(', '))}</textarea>
+      <div class="row"><button type="button" class="btn lime" id="sgTagSave">Gem hashtags</button><button type="button" class="btn" id="sgTagCancel">Annullér</button>
+      <span class="muted" style="font-size:13px">Instagram tillader 30 forskellige hashtags pr. uge (delt mellem alle profiler). Brugt: ${x.usedThisWeek || 0}/30.</span></div></div>`;
+    let body = '';
+    if (t.busy && !x.posts) body = '<p class="muted">Henter trends …</p>';
+    else if (x.setup) body = `<div class="panel stack" style="gap:6px"><b>Radaren mangler en Meta-nøgle</b>
+      <p class="muted" style="margin:0">Når nøglen <code>IG_GRAPH_TOKEN</code> er lagt på portalen i Cloudflare, henter radaren de mest populære opslag lige nu på de hashtags, du vælger under "Vælg hashtags" – også fra profiler, du ikke følger. Indtil da kan du bruge linkene nedenfor.</p></div>`;
+    else if (x.empty) body = '<p class="muted">Ingen trends hentet endnu. Tryk "Hent nu".</p>';
+    else if (x.posts) {
+      const list = x.posts.filter((p) => !t.filter || p.tags.includes(t.filter))
+        .map((p) => ({ ...p, score: (p.likes || 0) + 3 * (p.comments || 0), hook: hookOf(p.caption) }))
+        .sort((a, b) => b.score - a.score);
+      const shown = t.all ? list.slice(0, 48) : list.slice(0, 10);
+      body = `<div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="sg-chip${t.filter ? '' : ' on'}" data-trf="" style="padding:4px 10px">Alle</button>${tags.map((g) => `<button type="button" class="sg-chip${t.filter === g ? ' on' : ''}" data-trf="${esc(g)}" style="padding:4px 10px">#${esc(g)}</button>`).join('')}</div>
+        ${(x.errors || []).length ? `<p class="notice" style="margin:0">${x.errors.map(esc).join('<br>')}</p>` : ''}
+        <div class="sg-trends">${shown.map((p) => `<article class="sg-tr">
+          <a href="${esc(p.permalink)}" target="_blank" rel="noopener" class="sg-trimg">${p.img ? `<img loading="lazy" src="${esc(p.img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span>${p.type === 'VIDEO' ? '▶ Reel' : p.type === 'CAROUSEL_ALBUM' ? 'Karrusel' : 'Billede'}</span></a>
+          <div class="sg-trbody"><b>${p.hook ? `"${esc(p.hook)}"` : '<span class="muted">Uden tekst</span>'}</b>
+          <small>${p.likes == null ? 'likes skjult' : fmt(p.likes) + ' likes'} · ${fmt(p.comments)} kommentarer · ${esc(ago(p.ts))} · ${p.tags.map((g) => '#' + esc(g)).join(' ')}</small>
+          <span class="sg-tract">${p.hook ? `<button type="button" data-sgcopy="${esc(p.hook)}">Kopiér hook</button> · ` : ''}<a href="${esc(p.permalink)}" target="_blank" rel="noopener">Åbn ↗</a></span></div></article>`).join('') || '<p class="muted">Ingen opslag på dette hashtag.</p>'}</div>
+        ${list.length > shown.length ? `<button type="button" class="btn" id="sgTrMore">Vis flere (${Math.min(list.length, 48) - shown.length})</button>` : ''}
+        <span class="muted" style="font-size:13px">Hentet ${esc(new Date(x.at).toLocaleString('da-DK', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))} via @${esc(x.searcher || '')}. Instagram viser ikke, hvem der har lavet opslaget, før du åbner det. Hashtags: ${x.usedThisWeek || 0}/30 brugt denne uge.</span>`;
+    }
+    el.innerHTML = `<div class="head"><div class="stack" style="gap:2px"><h2>Trender lige nu</h2><span class="muted" style="font-size:13px">Mest populære opslag på Instagram på dine hashtags – fra alle profiler, ikke kun dem du følger.</span></div>
+      <div class="row"><button type="button" class="btn" id="sgTagEdit">Vælg hashtags</button>${x.setup ? '' : `<button type="button" class="btn lime" id="sgTrLoad">${t.busy ? 'Henter …' : 'Hent nu'}</button>`}</div></div>
+      ${t.err ? `<p class="notice" style="margin:0">${esc(t.err)}</p>` : ''}${t.edit ? tagEditor : ''}${body}${links}`;
+    const q = (s) => el.querySelector(s);
+    q('#sgTagEdit').onclick = () => { t.edit = !t.edit; rerender(); };
+    if (q('#sgTrLoad')) q('#sgTrLoad').onclick = () => { if (!t.busy) load('POST'); };
+    if (q('#sgTagCancel')) q('#sgTagCancel').onclick = () => { t.edit = false; rerender(); };
+    if (q('#sgTagSave')) q('#sgTagSave').onclick = async () => {
+      try {
+        const r = await ctx.api('/trends/' + encodeURIComponent(pid), { method: 'PATCH', body: { tags: q('#sgTags').value.split(/[,\s]+/) } });
+        t.edit = false; t.filter = ''; t.data = { ...(t.data || {}), tags: r.tags }; ctx.toast('Hashtags gemt'); if (!t.data.setup) load('POST'); else rerender();
+      } catch (e) { ctx.toast(e.message); }
+    };
+    if (q('#sgTrMore')) q('#sgTrMore').onclick = () => { t.all = true; rerender(); };
+    el.querySelectorAll('[data-trf]').forEach((b) => { b.onclick = () => { t.filter = b.dataset.trf; rerender(); }; });
+    el.querySelectorAll('[data-sgcopy]').forEach((b) => { b.onclick = () => copy(b.dataset.sgcopy, ctx); });
   }
 
   function storyIdea(x, a) {

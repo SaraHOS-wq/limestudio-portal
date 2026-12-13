@@ -345,3 +345,13 @@ html.in-hos .psync{display:inline-flex;align-items:center;gap:12px;margin-left:a
 .sg-chip:hover{border-color:var(--lime)}
 .sg-chip span{font-size:15px;line-height:1.35}
 .sg-chip small{font-size:11px;color:var(--mid)}
+/* Trender lige nu */
+.sg-chip.on{background:var(--lime);border-color:transparent}
+.sg-trends{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.sg-tr{border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg)}
+.sg-trimg{position:relative;display:block;aspect-ratio:1/1;background:#f2f2ee}
+.sg-trimg img{width:100%;height:100%;object-fit:cover;display:block}
+.sg-trimg span{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:99px}
+.sg-trbody{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.sg-trbody small{color:var(--mid);font-size:12px}
+.sg-tract{font-size:12px}.sg-tract button{background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer;color:inherit}.sg-tract a{color:inherit}

@@ -907,6 +907,23 @@ async function adminApi(request, env, url) {
     if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = await planFor(db, id, true); d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
     if (method === 'PATCH') { await db.updateProfile(decodeURIComponent(m[1]), body); return json({ ok: true }); }
   }
+  // Hashtag-radar (kun admin)
+  if ((m = path.match(/^\/trends\/([^/]+)$/))) {
+    const id = decodeURIComponent(m[1]);
+    const tags = await trendTags(db, id);
+    if (method === 'PATCH') {
+      const list = [...new Set((Array.isArray(body.tags) ? body.tags : []).map(cleanTag).filter(Boolean))].slice(0, 15);
+      await db.setMeta('trend-tags:' + id, list);
+      return json({ ok: true, tags: list });
+    }
+    if (!env.IG_GRAPH_TOKEN) return json({ setup: true, tags, usedThisWeek: new Set((await trendsUsage(db)).map((u) => u.tag)).size });
+    const cached = await db.getMeta('trends:' + id);
+    const stale = !cached || Date.now() - Date.parse(cached.at) > 12 * 3600e3 || JSON.stringify(cached.tags) !== JSON.stringify(tags);
+    if (method === 'POST' || (method === 'GET' && stale && url.searchParams.has('auto'))) {
+      try { return json(await runTrends(env, db, id)); } catch (e) { return json({ error: e.message, tags }, e.status || 500); }
+    }
+    return json(cached ? { ...cached, tags, stale } : { tags, empty: true, usedThisWeek: new Set((await trendsUsage(db)).map((u) => u.tag)).size });
+  }
   // Content strategi (kun admin): seneste AI-plan pr. profil, og POST skriver en ny
   if ((m = path.match(/^\/strategy\/([^/]+)\/ai$/))) {
     const id = decodeURIComponent(m[1]);
@@ -984,6 +1001,78 @@ Giv også 15 ekstra hooks i "hooks", hver med based_on = hvilket af de bedste op
   const saved = { ...out, at: new Date().toISOString(), model: res.model };
   await db.setMeta('strategy-ai:' + id, saved);
   return saved;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hashtag-radar (kun admin): top-opslag på hashtags via Metas officielle    */
+/* Instagram Graph API (Hashtag Search). Kræver secret IG_GRAPH_TOKEN.       */
+/* Instagram tillader max 30 forskellige hashtags pr. 7 dage pr. konto.      */
+/* ------------------------------------------------------------------ */
+const GRAPH = 'https://graph.facebook.com/v23.0';
+const TAG_DEFAULTS = { Brand: ['outfitinspo', 'festkjole', 'nytårsoutfit', 'julefrokost', 'cphfashion', 'danishfashion'], Creator: ['løb', 'vandring', 'outdoorlife', 'københavn', 'hiking', 'runnersofinstagram'] };
+const cleanTag = (t) => String(t || '').toLowerCase().replace(/^#/, '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 60);
+async function graph(env, path, params = {}) {
+  const u = new URL((env.IG_GRAPH_BASE || GRAPH) + path);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  u.searchParams.set('access_token', env.IG_GRAPH_TOKEN);
+  const r = await fetch(u);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw Object.assign(new Error((j.error && j.error.message) || `Meta ${r.status}`), { status: 502, meta: j.error });
+  return j;
+}
+// Den Instagram-konto, der laver søgningen (House of Share eller Sarah) – findes via de sider, nøglen har adgang til
+async function igSearcher(env, db) {
+  const cached = await db.getMeta('trend-iguser');
+  if (cached && cached.id) return cached;
+  const pages = await graph(env, '/me/accounts', { fields: 'instagram_business_account{id,username}', limit: '50' });
+  const accts = (pages.data || []).map((p) => p.instagram_business_account).filter(Boolean);
+  const pick = accts.find((a) => /houseofshare/i.test(a.username)) || accts[0];
+  if (!pick) throw Object.assign(new Error('Nøglen har ikke adgang til en Instagram-konto. Tjek at Instagram-kontoen er koblet til en Facebook-side, og at nøglen har instagram_basic og pages_show_list.'), { status: 400 });
+  await db.setMeta('trend-iguser', pick);
+  return pick;
+}
+async function trendTags(db, id) {
+  const saved = await db.getMeta('trend-tags:' + id);
+  if (saved) return saved;
+  const p = (await db.listProfiles()).find((x) => x.id === id);
+  return TAG_DEFAULTS[p && (p.kind === 'Brand' || /houseofshare/i.test(p.username || '')) ? 'Brand' : 'Creator'];
+}
+async function trendsUsage(db) {
+  const used = ((await db.getMeta('trend-used')) || []).filter((u) => Date.now() - Date.parse(u.at) < 7 * 864e5);
+  return used;
+}
+async function runTrends(env, db, id) {
+  const me = await igSearcher(env, db);
+  const tags = await trendTags(db, id);
+  let used = await trendsUsage(db);
+  const ids = (await db.getMeta('trend-tagids')) || {};
+  const posts = [], errors = [];
+  for (const tag of tags) {
+    try {
+      if (!ids[tag]) {
+        const fresh = !used.some((u) => u.tag === tag);
+        if (fresh && new Set(used.map((u) => u.tag)).size >= 30) { errors.push(`#${tag}: Instagram tillader kun 30 nye hashtags pr. uge – prøv igen senere`); continue; }
+        const r = await graph(env, '/ig_hashtag_search', { user_id: me.id, q: tag });
+        if (!r.data || !r.data[0]) { errors.push(`#${tag}: findes ikke`); continue; }
+        ids[tag] = r.data[0].id;
+      }
+      if (!used.some((u) => u.tag === tag)) used.push({ tag, at: new Date().toISOString() });
+      const r = await graph(env, `/${ids[tag]}/top_media`, { user_id: me.id, fields: 'id,caption,comments_count,like_count,media_type,media_url,permalink,timestamp,children{media_url,media_type}', limit: '50' });
+      for (const m of r.data || []) {
+        const img = m.media_type === 'IMAGE' ? m.media_url : m.media_type === 'CAROUSEL_ALBUM' ? ((m.children && m.children.data || []).find((c) => c.media_type === 'IMAGE') || {}).media_url : null;
+        posts.push({ id: m.id, tag, caption: String(m.caption || '').slice(0, 600), likes: m.like_count ?? null, comments: m.comments_count || 0, type: m.media_type,
+          video: m.media_type === 'VIDEO' ? m.media_url : null, img: img || null, permalink: m.permalink, ts: m.timestamp });
+      }
+    } catch (e) { errors.push(`#${tag}: ${e.message}`); }
+  }
+  await db.setMeta('trend-tagids', ids);
+  await db.setMeta('trend-used', used);
+  // Samme opslag kan ligge under flere hashtags
+  const byId = new Map();
+  for (const p of posts) { const x = byId.get(p.id); if (x) x.tags.push(p.tag); else byId.set(p.id, { ...p, tags: [p.tag] }); }
+  const out = { at: new Date().toISOString(), tags, posts: [...byId.values()], errors, usedThisWeek: new Set(used.map((u) => u.tag)).size, searcher: me.username };
+  await db.setMeta('trends:' + id, out);
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
