@@ -488,10 +488,17 @@ async function planDone(b, db, id) {
 
 /* Synlighed pr. samarbejde: nye samarbejder er kun synlige for admin, til admin slår "Synlig for creator" til */
 const collabKey = (c) => String(c.brand || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + (c.from || '');
+// Sara 16-12-2026: Valais-turen (11.–15. marts 2027) skal kunne ses af Sarah
+const ONCE_VIS = [{ id: '40831955249751371', key: 'valais-2027-03-11', flag: 'once:vis:valais-2027-03-11' }];
 async function planFor(db, id, isAdmin) {
   const p = PLANS[id];
   if (!p) return null;
   const vis = (await db.getMeta('vis:' + id)) || {};
+  // Engangs-synliggørelse, som Sara selv har bedt om (kan slås fra igen bagefter med admin-knappen)
+  for (const o of ONCE_VIS.filter((o) => o.id === id)) {
+    if (await db.getMeta(o.flag)) continue;
+    vis[o.key] = true; await db.setMeta('vis:' + id, vis); await db.setMeta(o.flag, true);
+  }
   const collabs = (p.collabs || []).map((c) => { const k = collabKey(c); return { ...c, key: k, visible: k in vis ? !!vis[k] : c.creator === true }; });
   return { ...p, collabs: isAdmin ? collabs : collabs.filter((c) => c.visible) };
 }
