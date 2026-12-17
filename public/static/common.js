@@ -123,8 +123,10 @@ window.LS = (() => {
     if (!media.length) return `<p class="empty">${t('Ingen opslag endnu.')}</p>`;
     return `<div class="grid">${media.map((m) => {
       const src = img(m);
+      // Instagrams billedlinks udløber efter nogle uger; opslagets eget /media/-link virker altid
+      const fb = /^https:\/\/www\.instagram\.com\/(p|reel)\/[^/]+\/$/.test(m.permalink || '') ? m.permalink + 'media/?size=l' : '';
       return `<a class="tile" href="${esc(m.permalink || '#')}" target="_blank" rel="noopener" aria-label="${esc(unent(m.caption || '').slice(0, 80))}">
-        ${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}
+        ${src || fb ? `<img src="${esc(src || fb)}" data-fb="${esc(fb)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb}else{this.style.visibility='hidden'}">` : ''}
         ${kindOf(m) === 'Reel' ? `<span class="badge">${t('Reel')}</span>` : m.type === 'CAROUSEL_ALBUM' ? `<span class="badge">${t('Karrusel')}</span>` : ''}
         <span class="ov"><span style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#bdbdbd">${label(m)} · ${day(m.when || m.date)}</span>
           <span class="cap2" style="font-size:13px">${esc(unent(m.caption || '').split('\n')[0])}</span>
