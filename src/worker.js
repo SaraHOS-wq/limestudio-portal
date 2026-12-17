@@ -680,6 +680,149 @@ async function signedPdf(bytes, title, sigs) {
   return pdf.save();
 }
 
+/* ------------------------------------------------------------------ */
+/* Content til godkendelse: video i fuld kvalitet, kundelink og        */
+/* notifikationer (Sara 17-12-2026)                                     */
+/* ------------------------------------------------------------------ */
+const INLINE_CT = /^(application\/pdf|image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/;
+const MPU_PART = 40 * 1024 * 1024; // del-størrelse ved store uploads (R2 kræver ens dele, undtagen den sidste)
+const MAX_BIG = 5 * 1024 * 1024 * 1024; // max 5 GB pr. fil (store videoer i original kvalitet)
+const REVIEW_FORMATS = ['ig', 'linkedin', 'story'];
+const KINDS_X = ['Karrusel', 'Reel', 'Stories', 'LinkedIn', 'Opslag'];
+// Henter en fil fra R2 – med Range-understøttelse, så videoer kan afspilles og spoles i browseren (også Safari)
+async function r2Get(env, request, key) {
+  if (request.headers.get('range')) { try { return await env.FILES.get(key, { range: request.headers }); } catch (_) { /* ugyldig range – hent hele filen */ } }
+  return env.FILES.get(key);
+}
+function sendObj(request, obj, name, inline) {
+  if (!obj) return new Response('Ikke fundet', { status: 404 });
+  const h = new Headers({ 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'accept-ranges': 'bytes' });
+  obj.writeHttpMetadata(h);
+  const show = inline && INLINE_CT.test(h.get('content-type') || '');
+  h.set('content-disposition', `${show ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`);
+  if (request.headers.get('range') && obj.range && obj.body) {
+    const size = obj.size, r = obj.range;
+    let off = r.offset || 0, len = r.length;
+    if (r.suffix !== undefined) { off = Math.max(0, size - r.suffix); len = size - off; }
+    if (len === undefined) len = size - off;
+    h.set('content-range', `bytes ${off}-${off + len - 1}/${size}`);
+    h.set('content-length', String(len));
+    return new Response(obj.body, { status: 206, headers: h });
+  }
+  h.set('content-length', String(obj.size));
+  return new Response(obj.body, { headers: h });
+}
+async function listTaskFiles(env, id, task) {
+  const out = [];
+  let cursor;
+  do {
+    const l = await env.FILES.list({ prefix: `p/${id}/c/${task}/`, cursor, include: ['customMetadata', 'httpMetadata'] });
+    for (const o of l.objects) out.push({ f: o.key.split('/').pop(), name: (o.customMetadata && o.customMetadata.name) || o.key.split('/').pop(), size: o.size,
+      type: (o.httpMetadata && o.httpMetadata.contentType) || '', at: o.uploaded });
+    cursor = l.truncated ? l.cursor : null;
+  } while (cursor);
+  return out.sort((a, b) => a.f.localeCompare(b.f));
+}
+// Titel + format på et content-punkt: opgave fra samarbejdsplanen (nøgle "YYYY-MM-i") eller ekstra content ("x-…")
+function reviewItemInfo(plan, extras, collabKey, task) {
+  if (extras[task]) return { title: extras[task].title, kind: extras[task].kind, collab: extras[task].collab };
+  for (const c of plan.collabs || []) {
+    if (collabKey && c.key !== collabKey) continue;
+    for (const m of c.months || []) {
+      const i = (m.tasks || []).findIndex((_, j) => `${m.month}-${j}` === task);
+      if (i >= 0) { const t = m.tasks[i]; return { title: t, kind: /karrusel/i.test(t) ? 'Karrusel' : /reel|video|tiktok/i.test(t) ? 'Reel' : /stor(y|ies)/i.test(t) ? 'Stories' : /linkedin/i.test(t) ? 'LinkedIn' : 'Opslag', collab: c.key }; }
+    }
+  }
+  return { title: 'Content', kind: 'Opslag', collab: collabKey || '' };
+}
+// Notifikationer i portalen (meta notif:<profil>): to = hvem der skal se den (admin og/eller creator), seen = hvem der har set den
+async function notify(db, id, n) {
+  const all = (await db.getMeta('notif:' + id)) || [];
+  all.unshift({ id: randomToken(10), at: new Date().toISOString(), seen: [], ...n, text: String(n.text || '').slice(0, 300) });
+  await db.setMeta('notif:' + id, all.slice(0, 300));
+}
+const notifsFor = (all, role, visibleKeys) => all.filter((n) => (n.to || []).includes(role) && (role === 'admin' || visibleKeys.has(n.collab)));
+// Fallback uden AI: LinkedIn-tekst og storyline bygges af opslagsteksten
+function genFallback(caption, nFiles) {
+  const txt = String(caption || '').trim();
+  const tags = (txt.match(/#[\p{L}\p{N}_]+/gu) || []).slice(0, 5);
+  const body = txt.replace(/#[\p{L}\p{N}_]+/gu, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const sents = body.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  const linkedin = [sents[0] || '', '', sents.slice(1).join(' '), '', tags.join(' ')].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const frames = Math.max(1, Math.min(8, nFiles || Math.min(4, sents.length) || 1));
+  const per = Math.ceil(sents.length / frames) || 1;
+  const story = Array.from({ length: frames }, (_, i) => ({ text: sents.slice(i * per, i * per + per).join(' ').slice(0, 140), media: nFiles ? i : null }));
+  return { linkedin, story };
+}
+const GEN_SCHEMA = { type: 'object', additionalProperties: false, required: ['linkedin', 'story'], properties: {
+  linkedin: { type: 'string' },
+  story: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text', 'media'], properties: { text: { type: 'string' }, media: { type: ['integer', 'null'] } } } } } };
+async function genPost(env, { caption, title, brand, creator, files }) {
+  if (!env.ANTHROPIC_API_KEY) return { ...genFallback(caption, files.length), ai: false };
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const res = await client.beta.messages.create({
+    model: 'claude-opus-5-5', max_tokens: 4000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: GEN_SCHEMA } },
+    system: 'Du er tekstforfatter hos bureauet Limestudio. Du skriver altid på dansk, medmindre opslagsteksten er på et andet sprog – så bruger du det sprog. Opfind aldrig fakta, priser eller tilbud, der ikke står i materialet.',
+    messages: [{ role: 'user', content: `Content til godkendelse hos ${brand || 'brandet'}${creator ? ` (creator: ${creator})` : ''}. Opgave: ${title}.
+Opslagstekst fra creatoren:
+"""${String(caption || '').slice(0, 2200)}"""
+Filer (i rækkefølge): ${files.map((f, i) => `${i}: ${f.name} (${f.type || 'fil'})`).join(', ') || 'ingen'}.
+Lav 1) "linkedin": samme budskab som et LinkedIn-opslag (stærk første linje, korte afsnit, max 1.300 tegn, max 3 hashtags til sidst) og 2) "story": en storyline på 3-8 story-skærme med kort tekst på hver (max 120 tegn) og "media" = nummeret på den fil, der passer til skærmen (eller null).` }],
+  });
+  const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  try { const o = JSON.parse(text); return { linkedin: String(o.linkedin || '').slice(0, 3000), story: (o.story || []).slice(0, 10).map((s) => ({ text: String(s.text || '').slice(0, 200), media: Number.isInteger(s.media) && s.media >= 0 && s.media < files.length ? s.media : null })), ai: true }; }
+  catch (_) { return { ...genFallback(caption, files.length), ai: false }; }
+}
+const clientItem = (rv) => ({ format: rv.format || 'ig', caption: rv.caption || '', gen: rv.gen || null, drive: rv.drive || [], comments: (rv.comments || []).map((c) => ({ role: c.role, who: c.who, text: c.text, at: c.at })), cstatus: rv.cstatus || null });
+// Kundelink /g/<token>: kunden ser KUN det content, Limestudio har sat "Del med kunden" på i dette samarbejde
+async function publicApv(request, env, url) {
+  const m = url.pathname.match(/^\/api\/public\/apv\/([a-z0-9]{12,40})(\/.*)?$/);
+  if (!m) return json({ error: 'Ikke fundet' }, 404);
+  const db = store(env), a = await db.getMeta('apv:' + m[1]);
+  if (!a || a.off || !PLANS[a.id] || !env.FILES) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio.' }, 404);
+  const id = a.id, rest = m[2] || '/', method = request.method;
+  const plan = await planFor(db, id, true), c = (plan.collabs || []).find((x) => x.key === a.collab);
+  if (!c) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio.' }, 404);
+  const extras = (await db.getMeta('rvx:' + id)) || {};
+  const shared = (all) => Object.entries(all).filter(([task, rv]) => rv && rv.client && rv.clientCollab === a.collab && reviewItemInfo(plan, extras, a.collab, task).collab === a.collab);
+  let r;
+  if (rest === '/' && method === 'GET') {
+    const all = (await db.getMeta('reviews:' + id)) || {};
+    const items = [];
+    for (const [task, rv] of shared(all)) { const info = reviewItemInfo(plan, extras, a.collab, task);
+      items.push({ task, title: info.title, kind: info.kind, ...clientItem(rv), files: (await listTaskFiles(env, id, task)).map(({ f, name, size, type }) => ({ f, name, size, type })), sharedAt: rv.sharedAt || '' }); }
+    items.sort((x, y) => String(x.sharedAt).localeCompare(String(y.sharedAt)) || x.task.localeCompare(y.task));
+    return json({ brand: c.brand, title: c.title, creator: a.creator || '', handle: a.handle || '', items });
+  }
+  if ((r = rest.match(/^\/f\/([a-z0-9-]{3,40})\/([^/]+)$/)) && method === 'GET') {
+    const task = r[1], f = decodeURIComponent(r[2]);
+    const all = (await db.getMeta('reviews:' + id)) || {};
+    if (f.includes('/') || !shared(all).some(([t]) => t === task)) return new Response('Ikke fundet', { status: 404 });
+    const o = await r2Get(env, request, `p/${id}/c/${task}/${f}`);
+    return sendObj(request, o, (o && o.customMetadata && o.customMetadata.name) || f, !url.searchParams.has('dl'));
+  }
+  if ((r = rest.match(/^\/c\/([a-z0-9-]{3,40})$/)) && method === 'POST') {
+    const task = r[1], b = await request.json().catch(() => ({}));
+    const all = (await db.getMeta('reviews:' + id)) || {};
+    if (!shared(all).some(([t]) => t === task)) return json({ error: 'Ikke fundet' }, 404);
+    const name = cut(b.name, 80).replace(/\s+/g, ' '), text = cut(b.text, 2000), act = ['kommentar', 'godkend', 'ret'].includes(b.act) ? b.act : 'kommentar';
+    if (name.length < 2) return json({ error: 'Skriv dit navn' }, 400);
+    if (act !== 'godkend' && !text) return json({ error: 'Skriv en kommentar' }, 400);
+    const cur = all[task], at = new Date().toISOString();
+    if ((cur.comments || []).length >= 300) return json({ error: 'Der er for mange kommentarer på dette content' }, 400);
+    if (text || act !== 'kommentar') cur.comments = [...(cur.comments || []), { id: randomToken(8), role: 'Kunde', who: name, text: text || (act === 'godkend' ? 'Godkendt' : ''), at, act }];
+    if (act !== 'kommentar') cur.cstatus = { status: act === 'godkend' ? 'godkendt' : 'rettelser', who: name, at };
+    all[task] = cur;
+    await db.setMeta('reviews:' + id, all);
+    const info = reviewItemInfo(plan, extras, a.collab, task);
+    await notify(db, id, { kind: act === 'godkend' ? 'kunde-godkendt' : act === 'ret' ? 'kunde-rettelser' : 'kunde-kommentar', collab: a.collab, brand: c.brand, task, title: info.title, who: name,
+      text: act === 'godkend' ? `${name} fra ${c.brand} har godkendt “${info.title}”${text ? ': ' + text : ''}` : `${name} fra ${c.brand}${act === 'ret' ? ' ønsker rettelser' : ' har kommenteret'}: ${text}`, to: ['admin', 'creator'] });
+    return json({ ok: true, item: { task, ...clientItem(cur) } });
+  }
+  return json({ error: 'Ukendt' }, 404);
+}
+
 async function filesApi(request, env, url, session) {
   const m = url.pathname.match(/^\/api\/files\/([^/]+)(\/.*)?$/);
   const id = decodeURIComponent(m[1]), rest = m[2] || '/';
@@ -751,7 +894,7 @@ async function filesApi(request, env, url, session) {
     let cursor;
     do {
       const l = await env.FILES.list({ prefix: `p/${id}/c/`, cursor, include: ['customMetadata', 'httpMetadata'] });
-      for (const o of l.objects) { const [, , , task, f] = o.key.split('/'); out.push({ task, f, name: (o.customMetadata && o.customMetadata.name) || f, size: o.size, at: o.uploaded, by: o.customMetadata && o.customMetadata.by }); }
+      for (const o of l.objects) { const [, , , task, f] = o.key.split('/'); out.push({ task, f, name: (o.customMetadata && o.customMetadata.name) || f, size: o.size, at: o.uploaded, by: o.customMetadata && o.customMetadata.by, type: (o.httpMetadata && o.httpMetadata.contentType) || '' }); }
       cursor = l.truncated ? l.cursor : null;
     } while (cursor);
     return json({ files: out, links: (await db.getMeta('links:' + id)) || {} });
@@ -775,8 +918,92 @@ async function filesApi(request, env, url, session) {
     const task = decodeURIComponent(r[1]), f = decodeURIComponent(r[2]);
     if (!taskOk(task) || f.includes('/')) return json({ error: 'Ugyldig' }, 400);
     const key = `p/${id}/c/${task}/${f}`;
-    if (method === 'GET') { const o = await env.FILES.get(key); return stream(o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
+    if (method === 'GET') { const o = await r2Get(env, request, key); return sendObj(request, o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
     if (method === 'DELETE') { await env.FILES.delete(key); return json({ ok: true }); }
+  }
+  // Store filer (fx video i original kvalitet): upload i dele direkte til R2 – ingen komprimering
+  if ((r = rest.match(/^\/mpu\/([^/]+)$/)) && method === 'POST') {
+    const task = decodeURIComponent(r[1]);
+    if (!taskOk(task)) return json({ error: 'Ugyldig opgave' }, 400);
+    const size = Number(url.searchParams.get('size') || 0);
+    if (size > MAX_BIG) return json({ error: 'Filen er for stor (max 5 GB). Del den som Google Drive-link i stedet.' }, 413);
+    const name = safeName(url.searchParams.get('name'));
+    const f = `${Date.now().toString(36)}-${randomToken(4)}-${name}`;
+    const up = await env.FILES.createMultipartUpload(`p/${id}/c/${task}/${f}`, { httpMetadata: { contentType: String(url.searchParams.get('type') || 'application/octet-stream').slice(0, 100) },
+      customMetadata: { name, by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) } });
+    return json({ f, upload: up.uploadId, part: MPU_PART });
+  }
+  if ((r = rest.match(/^\/mpu\/([^/]+)\/([^/]+)$/))) {
+    const task = decodeURIComponent(r[1]), f = decodeURIComponent(r[2]), uid = String(url.searchParams.get('u') || '');
+    if (!taskOk(task) || f.includes('/') || !uid) return json({ error: 'Ugyldig' }, 400);
+    const up = env.FILES.resumeMultipartUpload(`p/${id}/c/${task}/${f}`, uid);
+    if (method === 'PUT') {
+      const n = Number(url.searchParams.get('n'));
+      if (!(n >= 1 && n <= 10000)) return json({ error: 'Ugyldig del' }, 400);
+      const part = await up.uploadPart(n, request.body);
+      return json({ n: part.partNumber, etag: part.etag });
+    }
+    if (method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      const parts = (b.parts || []).map((p) => ({ partNumber: Number(p.n), etag: String(p.etag) })).sort((a, c) => a.partNumber - c.partNumber);
+      await up.complete(parts);
+      const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
+      return json({ ok: true, f, done });
+    }
+    if (method === 'DELETE') { await up.abort().catch(() => {}); return json({ ok: true }); }
+  }
+  // Ekstra content til godkendelse (fx LinkedIn-opslag eller en video), som ikke står i samarbejdsplanen (meta rvx:<profil>)
+  if (rest === '/extras' && method === 'GET') return json((await db.getMeta('rvx:' + id)) || {});
+  if (rest === '/extra' && method === 'POST') {
+    const b = await request.json().catch(() => ({}));
+    if (!(vplan.collabs || []).some((c) => c.key === b.collab)) return json({ error: 'Ukendt samarbejde' }, 400);
+    const title = cut(b.title, 120);
+    if (!title) return json({ error: 'Giv det en titel' }, 400);
+    const all = (await db.getMeta('rvx:' + id)) || {}, key = 'x-' + randomToken(10);
+    all[key] = { collab: b.collab, title, kind: KINDS_X.includes(b.kind) ? b.kind : 'Opslag', at: new Date().toISOString(), by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) };
+    await db.setMeta('rvx:' + id, all);
+    return json({ extras: all, key });
+  }
+  if ((r = rest.match(/^\/extra\/([^/]+)$/)) && method === 'DELETE') {
+    if (!isAdmin) return json({ error: 'Kun Limestudio kan slette' }, 403);
+    const key = decodeURIComponent(r[1]), all = (await db.getMeta('rvx:' + id)) || {};
+    delete all[key]; await db.setMeta('rvx:' + id, all);
+    const revs = (await db.getMeta('reviews:' + id)) || {}; delete revs[key]; await db.setMeta('reviews:' + id, revs);
+    return json({ extras: all });
+  }
+  // Kundelink pr. samarbejde (kun admin opretter/lukker)
+  if (rest === '/apv' && method === 'GET') {
+    if (!isAdmin) return json({});
+    const map = (await db.getMeta('apvs:' + id)) || {};
+    return json(Object.fromEntries(Object.entries(map).map(([k, t]) => [k, { token: t, url: `${url.origin}/g/${t}` }])));
+  }
+  if (rest === '/apv' && method === 'POST') {
+    if (!isAdmin) return json({ error: 'Kun Limestudio kan dele med kunden' }, 403);
+    const b = await request.json().catch(() => ({}));
+    if (!(vplan.collabs || []).some((c) => c.key === b.collab)) return json({ error: 'Ukendt samarbejde' }, 400);
+    const map = (await db.getMeta('apvs:' + id)) || {};
+    if (!map[b.collab]) { map[b.collab] = randomToken(20); await db.setMeta('apvs:' + id, map); }
+    await db.setMeta('apv:' + map[b.collab], { id, collab: b.collab, creator: cut(b.creator, 80), handle: cut(b.handle, 60), at: new Date().toISOString() });
+    return json({ token: map[b.collab], url: `${url.origin}/g/${map[b.collab]}` });
+  }
+  if ((r = rest.match(/^\/apv\/([^/]+)$/)) && method === 'DELETE') {
+    if (!isAdmin) return json({ error: 'Kun Limestudio' }, 403);
+    const key = decodeURIComponent(r[1]), map = (await db.getMeta('apvs:' + id)) || {};
+    if (map[key]) { const a = (await db.getMeta('apv:' + map[key])) || {}; await db.setMeta('apv:' + map[key], { ...a, off: true }); delete map[key]; await db.setMeta('apvs:' + id, map); }
+    return json({ ok: true });
+  }
+  // Notifikationer (kommentarer fra kunden, sendt til godkendelse, godkendt …)
+  if (rest === '/notifs' && method === 'GET') {
+    const role = isAdmin ? 'admin' : 'creator', keys = new Set((vplan.collabs || []).map((c) => c.key));
+    return json(notifsFor((await db.getMeta('notif:' + id)) || [], role, keys).slice(0, 100).map((n) => ({ ...n, unread: !(n.seen || []).includes(role) })));
+  }
+  if (rest === '/notifs/seen' && method === 'POST') {
+    const role = isAdmin ? 'admin' : 'creator', b = await request.json().catch(() => ({}));
+    const ids = Array.isArray(b.ids) ? new Set(b.ids.map(String)) : null;
+    const all = (await db.getMeta('notif:' + id)) || [];
+    for (const n of all) if ((!ids || ids.has(n.id)) && (!b.collab || n.collab === b.collab) && !(n.seen || []).includes(role)) n.seen = [...(n.seen || []), role];
+    await db.setMeta('notif:' + id, all);
+    return json({ ok: true });
   }
   // Godkendelse af karruseller: Sarah sender billeder + tekst, Limestudio godkender eller beder om rettelser
   if (rest === '/reviews' && method === 'GET') {
@@ -795,19 +1022,56 @@ async function filesApi(request, env, url, session) {
     const cur = all[task] || { status: 'kladde', caption: '', log: [] };
     const who = isAdmin ? 'Limestudio' : (session.user.name || session.user.email), at = new Date().toISOString();
     const act = String(b.action || '');
+    const extras = (await db.getMeta('rvx:' + id)) || {}, info = reviewItemInfo(vplan, extras, b.collab || '', task);
+    const coll = (vplan.collabs || []).find((c) => c.key === info.collab) || {};
+    let note = null;
     if (act === 'gem' || act === 'send') {
       if (isAdmin && act === 'send') return json({ error: 'Kun talentet sender til godkendelse' }, 400);
-      cur.caption = String(b.caption || '').slice(0, 2200);
-      if (act === 'send') { if (!cur.caption.trim()) return json({ error: 'Skriv opslagsteksten først' }, 400); cur.status = 'afventer'; cur.note = ''; }
+      if (b.caption !== undefined) cur.caption = String(b.caption || '').slice(0, 2200);
+      if (act === 'send') { if (!cur.caption.trim()) return json({ error: 'Skriv opslagsteksten først' }, 400); cur.status = 'afventer'; cur.note = '';
+        note = { kind: 'sendt', text: `${who} har sendt “${info.title}” til godkendelse`, to: ['admin'] }; }
     } else if (act === 'godkend' || act === 'ret') {
       if (!isAdmin) return json({ error: 'Kun Limestudio kan godkende' }, 403);
       cur.status = act === 'godkend' ? 'godkendt' : 'rettelser';
       cur.note = String(b.note || '').slice(0, 1000);
+      note = { kind: act === 'godkend' ? 'godkendt' : 'rettelser', text: act === 'godkend' ? `Limestudio har godkendt “${info.title}”` : `Limestudio beder om rettelser til “${info.title}”: ${cur.note}`, to: ['creator'] };
+    } else if (act === 'share') {
+      if (!isAdmin) return json({ error: 'Kun Limestudio kan dele med kunden' }, 403);
+      cur.client = !!b.on; cur.clientCollab = info.collab; if (cur.client) cur.sharedAt = at;
+    } else if (act === 'format') {
+      if (!REVIEW_FORMATS.includes(b.format)) return json({ error: 'Ukendt format' }, 400);
+      cur.format = b.format;
+    } else if (act === 'gen') {
+      const locked = !isAdmin && (cur.status === 'afventer' || cur.status === 'godkendt');
+      if (b.caption !== undefined && !locked) cur.caption = String(b.caption || '').slice(0, 2200);
+      const files = (await listTaskFiles(env, id, task)).map(({ name, type }) => ({ name, type }));
+      try { cur.gen = { ...(await genPost(env, { caption: cur.caption, title: info.title, brand: coll.brand, creator: cut(b.creator, 80), files })), at }; }
+      catch (e) { console.error('gen', e); cur.gen = { ...genFallback(cur.caption, files.length), ai: false, at }; }
+      if (REVIEW_FORMATS.includes(b.format)) cur.format = b.format;
+    } else if (act === 'gentekst') {
+      const g = cur.gen || { linkedin: '', story: [] };
+      if (b.linkedin !== undefined) g.linkedin = String(b.linkedin || '').slice(0, 3000);
+      if (Array.isArray(b.story)) g.story = b.story.slice(0, 10).map((s) => ({ text: String(s.text || '').slice(0, 200), media: Number.isInteger(s.media) ? s.media : null }));
+      cur.gen = { ...g, at };
+    } else if (act === 'kommentar') {
+      const text = cut(b.text, 2000);
+      if (!text) return json({ error: 'Skriv en kommentar' }, 400);
+      cur.comments = [...(cur.comments || []), { id: randomToken(8), role: isAdmin ? 'Limestudio' : 'Talent', who, text, at }].slice(-300);
+      note = { kind: 'kommentar', text: `${who}: ${text}`, to: [isAdmin ? 'creator' : 'admin'] };
+    } else if (act === 'drive' || act === 'drivedel') {
+      const list = cur.drive || [];
+      if (act === 'drive') {
+        let u; try { u = new URL(String(b.url || '').trim()); } catch { return json({ error: 'Ugyldigt link' }, 400); }
+        if (u.protocol !== 'https:' || !/(^|\.)google\.com$/.test(u.hostname)) return json({ error: 'Indsæt et link fra Google Drive' }, 400);
+        list.push({ url: u.toString().slice(0, 500), name: cut(b.name, 120) || 'Fil fra Google Drive', by: who, at });
+      } else list.splice(Number(b.i), 1);
+      cur.drive = list.slice(0, 30);
     } else return json({ error: 'Ukendt handling' }, 400);
     cur.log = [...(cur.log || []), { act, who, at }].slice(-30);
     cur.at = at;
     all[task] = cur;
     await db.setMeta('reviews:' + id, all);
+    if (note) await notify(db, id, { ...note, collab: info.collab, brand: coll.brand || '', task, title: info.title, who });
     return json(all);
   }
   // Gaver uden forpligtelser: creatoren svarer ja/nej og vælger farve + størrelse (meta gift:<profil> = { [samarbejde]: svar })
@@ -861,6 +1125,11 @@ async function adminApi(request, env, url) {
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
+  if (path === '/notifs' && method === 'GET') {
+    const out = {}; let total = 0;
+    for (const id of Object.keys(PLANS)) { const n = notifsFor((await db.getMeta('notif:' + id)) || [], 'admin', new Set()).filter((x) => !(x.seen || []).includes('admin')).length; out[id] = n; total += n; }
+    return json({ total, profiles: out });
+  }
   if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'leads', 'signups', 'dashboard', 'strategy', 'profile', 'plan', 'kit', 'share', 'users'] });
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se
   const SECTIONS = ['dashboard', 'profile', 'plan', 'kit'];
@@ -1142,6 +1411,8 @@ export default {
     // Offentlige brand-links
     if (p.startsWith('/api/public/share/')) return publicShare(env, p.split('/').pop());
     if (p.startsWith('/b/')) return page(env, request, '/brand.html');
+    if (p.startsWith('/api/public/apv/')) return publicApv(request, env, url);
+    if (p.startsWith('/g/')) return page(env, request, '/approve.html');
     if (p.startsWith('/static/')) return serve(p);
     if (p === '/favicon.ico') return new Response(null, { status: 204 });
 

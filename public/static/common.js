@@ -143,5 +143,40 @@ window.LS = (() => {
       <span class="tip">${t('Rækkevidde')} ${fmt(s.reach)}<br>${t('Visninger')} ${fmt(s.views)}<br>${t('Svar')} ${fmt(s.replies)} · ${t('Delt')} ${fmt(s.shares)}${s.exits ? `<br>${t('Forlod')} ${fmt(s.exits)}` : ''}</span></div>`).join('')}</div>`;
   }
 
-  return { t, setLang, lang, esc, unent, fmt, pct, day, isoDay, kindOf, label, img, er, items, followerSeries, sums, chart, audience, contentTable, grid, rings };
+  // Forhåndsvisning af content: Instagram-opslag, LinkedIn-opslag eller storyline (bruges i portalen og på kundelinket)
+  // o = { format, name, handle, caption, gen: { linkedin, story:[{text, media}] }, media: [{ url, type: 'image'|'video'|'drive'|'file', name, open }] }
+  function preview(o) {
+    const fmt = o.format || 'ig', media = o.media || [], name = o.name || 'Creator', handle = (o.handle || name).replace(/^@/, '');
+    const av = `<span class="pv-av">${esc((name.match(/\b\p{L}/gu) || ['?']).slice(0, 2).join('').toUpperCase())}</span>`;
+    const one = (m, cls = '') => !m ? `<div class="pv-ph ${cls}">Intet billede endnu</div>`
+      : m.type === 'video' ? `<video class="${cls}" src="${esc(m.url)}#t=0.1" controls playsinline preload="metadata"></video>`
+      : m.type === 'image' ? `<img class="${cls}" src="${esc(m.url)}" alt="${esc(m.name || '')}" loading="lazy">`
+      : m.type === 'drive' ? `<a class="pv-ph pv-drive ${cls}" href="${esc(m.open || m.url)}" target="_blank" rel="noopener noreferrer">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>Google Drive<br><b>${esc(m.name || 'Åbn filen')}</b></span></a>`
+      : `<a class="pv-ph ${cls}" href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name || 'Fil')}</a>`;
+    const text = (s) => esc(String(s || '')).replace(/(#[\p{L}\p{N}_]+|@[\w.]+)/gu, '<span class="pv-tag">$1</span>').replace(/\n/g, '<br>');
+    if (fmt === 'linkedin') {
+      const body = (o.gen && o.gen.linkedin) || o.caption || '';
+      const grid = media.length > 1 ? `<div class="pv-li-grid n${Math.min(media.length, 4)}">${media.slice(0, 4).map((m, i) => `<div>${one(m)}${i === 3 && media.length > 4 ? `<span class="pv-more">+${media.length - 4}</span>` : ''}</div>`).join('')}</div>` : `<div class="pv-li-one">${one(media[0])}</div>`;
+      return `<div class="pv pv-li"><div class="pv-li-head">${av}<span><b>${esc(name)}</b><small>Creator · 1 t · 🌐</small></span><span class="pv-follow">+ Følg</span></div>
+        <div class="pv-li-text">${text(body) || '<span class="muted">Ingen tekst endnu – tryk “Generér opslag”.</span>'}</div>${grid}
+        <div class="pv-li-bar"><span>👍 Synes godt om</span><span>💬 Kommentér</span><span>🔁 Del</span><span>➤ Send</span></div></div>`;
+    }
+    if (fmt === 'story') {
+      const st = (o.gen && o.gen.story && o.gen.story.length) ? o.gen.story : (media.length ? media.map((_, i) => ({ text: i === 0 ? String(o.caption || '').split(/\n/)[0].slice(0, 120) : '', media: i })) : [{ text: String(o.caption || '').slice(0, 120), media: null }]);
+      return `<div class="pv pv-story">${st.map((f, i) => `<div class="pv-frame"><div class="pv-bars">${st.map((_, j) => `<i class="${j <= i ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="pv-sh">${av}<b>${esc(handle)}</b><small>${i + 1}/${st.length}</small></div>${f.media !== null && media[f.media] ? one(media[f.media], 'pv-bg') : '<div class="pv-bg pv-empty"></div>'}
+        ${f.text ? `<div class="pv-stext">${text(f.text)}</div>` : ''}</div>`).join('')}</div>`;
+    }
+    return `<div class="pv pv-ig"><div class="pv-ig-head">${av}<span><b>${esc(handle)}</b><small>Betalt partnerskab</small></span><span>···</span></div>
+      <div class="pv-ig-media">${media.length ? media.map((m) => `<div class="pv-slide">${one(m)}</div>`).join('') : one(null)}</div>
+      ${media.length > 1 ? `<div class="pv-dots">${media.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
+      <div class="pv-ig-acts"><span>♡</span><span>💬</span><span>➤</span><span style="flex:1"></span><span>🔖</span></div>
+      <div class="pv-ig-text"><b>${esc(handle)}</b> ${text(o.caption) || '<span class="muted">Ingen tekst endnu.</span>'}</div></div>`;
+  }
+  // Google Drive-link → id til forhåndsvisning
+  const driveId = (u) => { const m = String(u || '').match(/\/d\/([\w-]{10,})|[?&]id=([\w-]{10,})/); return m ? m[1] || m[2] : null; };
+  const driveMedia = (d) => { const id = driveId(d.url); return { type: 'drive', url: d.url, open: d.url, name: d.name, thumb: id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1000` : '' }; };
+  const mediaType = (f) => (/^video\//.test(f.type || '') || /\.(mp4|mov|m4v|webm)$/i.test(f.name || '') ? 'video' : /^image\/(jpeg|png|webp|gif|avif)/.test(f.type || '') || /\.(jpe?g|png|webp|gif|avif)$/i.test(f.name || '') ? 'image' : 'file');
+
+  return { t, setLang, lang, esc, unent, fmt, pct, day, isoDay, kindOf, label, img, er, items, followerSeries, sums, chart, audience, contentTable, grid, rings, preview, driveId, driveMedia, mediaType };
 })();
