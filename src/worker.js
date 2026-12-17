@@ -418,7 +418,10 @@ async function publicShare(env, token) {
     return json({ ...base, media: data.media.filter((m) => ids.has(m.id)), stories: data.stories.filter((s) => ids.has(s.id)) });
   }
   if (share.level === 'mediekit') {
-    return json({ ...base, daily: data.daily, media: data.media.slice(0, 60), audience: data.audience, rates: share.show_rates ? (share.rates || p.rates) : [] });
+    // Valgte opslag (media_ids) bliver "Udvalgt indhold"; ellers vælger brand-siden selv de 6 med størst rækkevidde
+    const pick = new Set(share.media_ids || []);
+    const media = pick.size ? [...data.media.filter((m) => pick.has(m.id)), ...data.media.filter((m) => !pick.has(m.id))].slice(0, 60) : data.media.slice(0, 60);
+    return json({ ...base, daily: data.daily, media, featured: [...pick], audience: data.audience, rates: share.show_rates ? (share.rates || p.rates) : [] });
   }
   return json({ ...base, daily: data.daily, media: data.media, stories: data.stories, audience: data.audience });
 }

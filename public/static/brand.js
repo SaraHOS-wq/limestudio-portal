@@ -73,7 +73,8 @@ function render() {
   }
   if (D.level === 'mediekit') {
     const s = sums(D.daily, 30);
-    const top = [...(D.media || [])].sort((a, b) => (b.reach || 0) - (a.reach || 0)).slice(0, 6).map((m) => ({ ...m, kind: 'media', when: m.ts || m.date }));
+    const feat = D.featured || [];
+    const top = (feat.length ? feat.map((id) => (D.media || []).find((m) => m.id === id)).filter(Boolean) : [...(D.media || [])].sort((a, b) => (b.reach || 0) - (a.reach || 0)).slice(0, 6)).map((m) => ({ ...m, kind: 'media', when: m.ts || m.date }));
     view.innerHTML = `<section class="head"><div class="stack" style="gap:10px"><span class="cap">${t('Mediekit · live tal')}</span><h1>${name}</h1>
         <span class="muted">@${esc(p.username)}</span><p style="max-width:60ch;white-space:pre-line;font-size:17px">${esc(unent(p.bio || ''))}</p></div></section>${offer()}
       <section class="kpis">${kpi(t('Følgere'), fmt(p.followers), `+${fmt(s.newf)} ${t('på 30 dage')}`)}${kpi(t('Rækkevidde 30 dage'), fmt(s.reach))}${kpi(t('Visninger 30 dage'), fmt(s.views))}${kpi(t('Interaktioner 30 dage'), fmt(s.interactions))}</section>
