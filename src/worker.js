@@ -1096,6 +1096,9 @@ async function filesApi(request, env, url, session) {
     all[key] = ans;
     await db.setMeta('gift:' + id, all);
     if (c.gift.task) await db.setDone(id, c.gift.task, true);
+    // Sara får besked, når creatoren svarer (fx på en invitation)
+    if (!isAdmin) await notify(db, id, { kind: 'svar', collab: key, brand: c.brand || '', who, to: ['admin'],
+      text: c.gift.kind === 'rsvp' ? `${who}: ${want === 'ja' ? 'deltager' : 'deltager ikke'}${ans.note ? ' · “' + ans.note + '”' : ''}` : `${who} har svaret ${want === 'ja' ? 'ja tak' : 'nej tak'}` });
     return json({ gifts: all, done: (await db.getMeta('done:' + id)) || [] });
   }
   // Link til det færdige opslag (fx Instagram) – opgaven krydses af
