@@ -14,6 +14,7 @@ const files = {
   '/static/strategy.js': ['public/static/strategy.js', 'text/javascript; charset=utf-8'],
   '/static/brand.js': ['public/static/brand.js', 'text/javascript; charset=utf-8'],
   '/static/approve.js': ['public/static/approve.js', 'text/javascript; charset=utf-8'],
+  '/static/sw.js': ['public/static/sw.js', 'text/javascript; charset=utf-8'],
   '/static/manifest.webmanifest': ['public/static/manifest.webmanifest', 'application/manifest+json'],
   '/static/icon-180.png': ['public/static/icon-180.png', 'image/png', 'b64'],
   '/static/icon-512.png': ['public/static/icon-512.png', 'image/png', 'b64'],

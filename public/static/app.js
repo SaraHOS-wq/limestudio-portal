@@ -32,6 +32,7 @@ async function load() {
   if (!S.cur && profiles[0]) S.cur = profiles[0].id;
   renderChrome();
   loadNotifCount();
+  pushInit();
   await show();
 }
 async function getData(id) {
@@ -244,7 +245,7 @@ function planView(v, d) {
   // ---- oversigt: alle samarbejder øverst, samme opbygning på hvert kort
   if (ci == null || !plan.collabs[ci]) {
     const unread = notifs.filter((n) => n.unread);
-    v.innerHTML = `<div class="plan wide">${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2><span class="muted" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span></div>
+    v.innerHTML = `<div class="plan wide">${pushBox()}${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2><span class="muted" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span></div>
     <div class="ccards">${list.map(({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
         <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' || m.status === 'Deltager' ? 'on' : m.status === 'Afventer svar' ? 'warn' : ''}">${m.status}</span></span>
         ${admin() && !c.visible ? '<span class="tag" style="border-color:#c2410c;color:#c2410c;align-self:flex-start">Skjult for creator</span>' : ''}
@@ -759,17 +760,68 @@ async function uploadFiles(task, files, draft) {
   if (n) toast(draft ? `${n} fil(er) tilføjet` : `${n} fil(er) uploadet – opgaven er krydset af`);
   show();
 }
+// Push-notifikationer på telefonen/computeren (Sara 19-12-2026). iPhone: kun når portalen er lagt på hjemmeskærmen (iOS 16.4+).
+const inFrame = (() => { try { return window.top !== window.self; } catch (_) { return true; } })();
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+S.push = { ok: 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !/^\/creator(\/|$)/.test(location.pathname), sub: null, hide: localStorage.getItem('ls_push_hide') === '1' };
+const b64ToBytes = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); s += '='.repeat((4 - (s.length % 4)) % 4); return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
+async function pushInit() {
+  if (!S.push.ok) return;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    S.push.sub = await reg.pushManager.getSubscription();
+    // Opfrisk tilmeldingen ved hvert besøg (så den følger brugerens adgang)
+    if (S.push.sub && Notification.permission === 'granted') await api('/push/sub', { method: 'POST', body: { sub: S.push.sub.toJSON() } });
+    if (S.push.sub && S.tab === 'plan') show();
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'notif-open') { S.tab = 'plan'; S.collab = null; renderChrome(); show(); } });
+  } catch (e) { console.warn('push', e); }
+}
+async function pushOn() {
+  if (Notification.permission === 'denied') return toast('Notifikationer er blokeret. Slå dem til under Indstillinger → Notifikationer → Limestudio.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') return toast('Notifikationer blev ikke slået til');
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await api('/push/key');
+  S.push.sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  await api('/push/sub', { method: 'POST', body: { sub: S.push.sub.toJSON() } });
+  toast('Notifikationer er slået til på denne enhed');
+  api('/push/test', { method: 'POST', body: { sub: S.push.sub.toJSON() } }).catch(() => {});
+  show();
+}
+async function pushOff() {
+  if (S.push.sub) { await api('/push/unsub', { method: 'POST', body: { sub: S.push.sub.toJSON() } }).catch(() => {}); await S.push.sub.unsubscribe().catch(() => {}); }
+  S.push.sub = null; toast('Notifikationer er slået fra på denne enhed'); show();
+}
+function pushBox() {
+  if (S.push.sub && Notification.permission === 'granted') return `<p class="muted" style="font-size:13px;margin:0">🔔 Notifikationer er slået til på denne enhed · <button type="button" class="ubtn" data-push="test">Send test</button> <button type="button" class="ubtn" data-push="off">Slå fra</button></p>`;
+  if (S.push.hide) return '';
+  const wrap = (body) => `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px;align-items:flex-start"><span class="stack" style="gap:4px"><span class="cap">Få besked på telefonen</span>${body}</span><button type="button" class="ubtn" data-push="hide" aria-label="Skjul">×</button></div></section>`;
+  if (/^\/creator(\/|$)/.test(location.pathname) || inFrame) return wrap(`<span style="font-size:14px">Notifikationer slås til i selve portalen: åbn <a href="https://limestudio-portal.sara-85e.workers.dev/" target="_blank" rel="noopener">limestudio-portal.sara-85e.workers.dev</a> på telefonen, og læg den på hjemmeskærmen.</span>`);
+  if (isIOS && !standalone()) return wrap(`<span style="font-size:14px">På iPhone skal portalen ligge på hjemmeskærmen: tryk på <b style="font-weight:500">Del</b> (firkanten med pilen) → <b style="font-weight:500">Føj til hjemmeskærm</b>. Åbn portalen fra ikonet, og tryk så på knappen her.</span>`);
+  if (!S.push.ok) return '';
+  return wrap(`<span style="font-size:14px">Få en notifikation, når der sker noget i dine samarbejder – fx når en opgave er krydset af, content er uploadet eller godkendt.</span><span><button type="button" class="btn" data-push="on">Slå notifikationer til</button></span>`);
+}
+// App-ikonets tal (iPhone/Mac): antal ulæste
+const setBadge = (n) => { try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch (_) {} };
 // Antal ulæste notifikationer (vises på fanen Samarbejder)
 async function loadNotifCount() {
   try { if (admin()) S.ncount = (await api('/notifs')).total || 0;
     else if (S.me.sections.includes('plan')) { let t = 0; for (const p of S.profiles) { try { t += (await api('/files/' + encodeURIComponent(p.id) + '/notifs')).filter((n) => n.unread).length; } catch (_) {} } S.ncount = t; }
   } catch (_) { S.ncount = 0; }
+  setBadge(S.ncount);
   renderChrome();
 }
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
   if (!t) return;
   const ds = t.dataset;
+  if (ds.push) {
+    if (ds.push === 'hide') { localStorage.setItem('ls_push_hide', '1'); S.push.hide = true; return show(); }
+    try { if (ds.push === 'on') await pushOn(); else if (ds.push === 'off') await pushOff(); else { await api('/push/test', { method: 'POST', body: { sub: S.push.sub.toJSON() } }); toast('Test sendt'); } }
+    catch (err) { toast(err.message || 'Det lykkedes ikke'); }
+    return;
+  }
   if (ds.up) { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,video/*,.pdf,.zip'; inp.className = 'upin';
     document.body.appendChild(inp); // iOS Safari: input skal ligge i siden, ellers kommer der ingen change-hændelse
     inp.addEventListener('change', () => { const fs = [...inp.files]; inp.remove(); if (fs.length) uploadFiles(ds.up, fs, ds.draft === '1'); }); inp.click(); return; }

@@ -482,10 +482,14 @@ async function netlifySignups(env) {
 /* ------------------------------------------------------------------ */
 /* Admin-API                                                           */
 /* ------------------------------------------------------------------ */
-async function planDone(b, db, id) {
+async function planDone(b, db, id, env, isAdmin, who) {
   const key = String(b.key || '');
   if (!PLANS[id] || !/^[a-z0-9-]{3,40}$/.test(key)) return json({ error: 'Ugyldig' }, 400);
-  return json({ done: await db.setDone(id, key, !!b.done) });
+  const was = ((await db.getMeta('done:' + id)) || []).includes(key);
+  const done = await db.setDone(id, key, !!b.done);
+  // Den anden part får besked, når en opgave bliver krydset af (Sara 19-12-2026)
+  if (b.done && !was) await notifyTask(env, db, id, key, isAdmin, who, 'udfoert', 'har krydset af:').catch((e) => console.error('notif', e));
+  return json({ done });
 }
 
 
@@ -632,7 +636,7 @@ async function viewerApi(request, env, url, user) {
   }
   // Ellers er det eneste en bruger må ændre: krydse egne opgaver af i "Samarbejder"
   const dm = path.match(/^\/plan\/([^/]+)\/done$/);
-  if (dm && request.method === 'POST' && allowed.has(decodeURIComponent(dm[1])) && user.sections.includes('plan')) return planDone(await request.json().catch(() => ({})), db, decodeURIComponent(dm[1]));
+  if (dm && request.method === 'POST' && allowed.has(decodeURIComponent(dm[1])) && user.sections.includes('plan')) return planDone(await request.json().catch(() => ({})), db, decodeURIComponent(dm[1]), env, false, user.name || user.email);
   if (request.method !== 'GET') return json({ error: 'Ikke tilladt' }, 403);
   if (path === '/me') return json({ role: 'viewer', name: user.name, email: user.email, sections: user.sections, profiles: user.profiles });
   if (path === '/status') return json({ windsor: true, lastSync: await db.getMeta('lastSync') });
@@ -735,13 +739,126 @@ function reviewItemInfo(plan, extras, collabKey, task) {
   }
   return { title: 'Content', kind: 'Opslag', collab: collabKey || '' };
 }
-// Notifikationer i portalen (meta notif:<profil>): to = hvem der skal se den (admin og/eller creator), seen = hvem der har set den
-async function notify(db, id, n) {
+// Notifikationer i portalen (meta notif:<profil>): to = hvem der skal se den (admin og/eller creator), seen = hvem der har set den.
+// Sendes også som push-besked til telefoner/computere, der har slået notifikationer til (Sara 19-12-2026).
+// Med merge: flere ens hændelser lige efter hinanden (fx 8 billeder uploadet) bliver til én notifikation.
+async function notify(db, id, n, env) {
   const all = (await db.getMeta('notif:' + id)) || [];
-  all.unshift({ id: randomToken(10), at: new Date().toISOString(), seen: [], ...n, text: String(n.text || '').slice(0, 300) });
+  const text = String(n.text || '').slice(0, 300), now = Date.now(), last = all[0];
+  if (n.merge && last && last.kind === n.kind && last.task === n.task && last.who === n.who && String(last.to) === String(n.to || []) && !(last.seen || []).length && now - Date.parse(last.at) < 15 * 60000) {
+    Object.assign(last, { at: new Date().toISOString(), text });
+    await db.setMeta('notif:' + id, all);
+    return;
+  }
+  const { merge, ...rest } = n;
+  const item = { id: randomToken(10), at: new Date().toISOString(), seen: [], ...rest, text };
+  all.unshift(item);
   await db.setMeta('notif:' + id, all.slice(0, 300));
+  if (env) await pushNotif(env, db, id, item).catch((e) => console.error('push', e));
 }
 const notifsFor = (all, role, visibleKeys) => all.filter((n) => (n.to || []).includes(role) && (role === 'admin' || visibleKeys.has(n.collab)));
+const whoOf = (isAdmin, session) => (isAdmin ? 'Limestudio' : (session.user.name || session.user.email));
+// Titel + samarbejde for en opgave ("YYYY-MM-i", "ms-YYYY-MM-DD" eller ekstra content "x-…")
+async function taskInfo(db, id, task) {
+  const plan = await planFor(db, id, true);
+  if (!plan) return { title: 'Opgave', collab: '', brand: '' };
+  for (const c of plan.collabs || []) { const m = (c.milestones || []).find((x) => 'ms-' + x.date === task); if (m) return { title: m.text, collab: c.key, brand: c.brand || '' }; }
+  const info = reviewItemInfo(plan, (await db.getMeta('rvx:' + id)) || {}, null, task);
+  const c = (plan.collabs || []).find((x) => x.key === info.collab);
+  return { title: info.title, collab: info.collab, brand: (c && c.brand) || '' };
+}
+// Notifikation om en opgave til "den anden part": creatoren handler → Limestudio får besked, og omvendt
+async function notifyTask(env, db, id, task, isAdmin, who, kind, verb, merge) {
+  const t = await taskInfo(db, id, task);
+  await notify(db, id, { merge, kind, collab: t.collab, brand: t.brand, task, title: t.title, who, to: [isAdmin ? 'creator' : 'admin'],
+    text: `${who} ${verb} “${t.title}”${t.brand ? ' · ' + t.brand : ''}` }, env);
+}
+
+/* Web Push (iPhone-hjemmeskærm, Android, Mac/PC) ------------------------------------------------ */
+// Nøgler (VAPID) laves automatisk første gang og gemmes i databasen – der skal ikke sættes nogen secret.
+const b64u = (buf) => { let s = ''; for (const x of new Uint8Array(buf)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const ub64u = (s) => { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); s += '='.repeat((4 - (s.length % 4)) % 4); return Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0)); };
+const cat = (...a) => { const out = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of a) { out.set(x, o); o += x.length; } return out; };
+const te = new TextEncoder();
+async function vapidKeys(db) {
+  let v = await db.getMeta('vapid');
+  if (!v) {
+    const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    v = { jwk: await crypto.subtle.exportKey('jwk', k.privateKey), pub: b64u(await crypto.subtle.exportKey('raw', k.publicKey)) };
+    await db.setMeta('vapid', v);
+  }
+  return v;
+}
+async function hkdf(salt, ikm, info, len) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+}
+// Krypterer beskeden efter RFC 8291 (aes128gcm) og sender den med VAPID-login (RFC 8292)
+async function webPush(v, sub, payload) {
+  const ep = new URL(sub.endpoint);
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64u(te.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))), body = b64u(te.encode(JSON.stringify({ aud: ep.origin, exp: now + 12 * 3600, sub: 'mailto:sd@limestudio.dk' })));
+  const sk = await crypto.subtle.importKey('jwk', v.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, te.encode(head + '.' + body));
+  const jwt = `${head}.${body}.${b64u(sig)}`;
+  const uaPub = ub64u(sub.keys.p256dh), auth = ub64u(sub.keys.auth);
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  const ikm = await hkdf(auth, shared, cat(te.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+  const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, cat(te.encode(JSON.stringify(payload)), new Uint8Array([2]))));
+  const hdr = new Uint8Array(21); hdr.set(salt, 0); new DataView(hdr.buffer).setUint32(16, 4096); hdr[20] = 65;
+  return fetch(sub.endpoint, { method: 'POST', body: cat(hdr, asPub, ct), headers: { authorization: `vapid t=${jwt}, k=${v.pub}`,
+    'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'high', topic: String(payload.tag || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'limestudio' } });
+}
+// Sender en notifikation som push til de rigtige modtagere. Creatoren får kun push om samarbejder, hun kan se.
+async function pushNotif(env, db, id, n) {
+  const subs = (await db.getMeta('pushsubs')) || [];
+  if (!subs.length) return;
+  let creatorOk = false;
+  if ((n.to || []).includes('creator')) { const vp = await planFor(db, id, false); creatorOk = (vp.collabs || []).some((c) => c.key === n.collab); }
+  const targets = subs.filter((s) => (s.role === 'admin' && (n.to || []).includes('admin')) || (s.role === 'creator' && creatorOk && (s.profiles || []).includes(id)));
+  if (!targets.length) return;
+  const v = await vapidKeys(db);
+  const payload = { title: n.brand ? `${n.brand} · Limestudio` : 'Limestudio', body: n.text || n.title || 'Der er nyt i portalen', tag: n.id, url: '/?n=' + encodeURIComponent(id) };
+  const gone = new Set();
+  await Promise.allSettled(targets.map(async (s) => {
+    const r = await webPush(v, s.sub, payload);
+    if (r.status === 404 || r.status === 410) gone.add(s.sub.endpoint);
+    else if (!r.ok) console.error('push', r.status, (await r.text()).slice(0, 200));
+  }));
+  if (gone.size) await db.setMeta('pushsubs', ((await db.getMeta('pushsubs')) || []).filter((s) => !gone.has(s.sub.endpoint)));
+}
+async function pushApi(request, env, url, session) {
+  const db = store(env), method = request.method, p = url.pathname.replace(/^\/api\/push/, '');
+  const isAdmin = session.role === 'admin';
+  if (p === '/key' && method === 'GET') return json({ key: (await vapidKeys(db)).pub });
+  if (method !== 'POST') return json({ error: 'Ukendt' }, 404);
+  const b = await request.json().catch(() => ({}));
+  const sub = b.sub || {}, ep = String(sub.endpoint || '');
+  if (p === '/sub') {
+    if (!/^https:\/\//.test(ep) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json({ error: 'Ugyldig' }, 400);
+    if (!isAdmin && !session.user.sections.includes('plan')) return json({ error: 'Ikke tilladt' }, 403);
+    const all = ((await db.getMeta('pushsubs')) || []).filter((s) => s.sub.endpoint !== ep);
+    all.push({ role: isAdmin ? 'admin' : 'creator', uid: isAdmin ? 'admin' : session.user.id, who: whoOf(isAdmin, session), profiles: isAdmin ? [] : session.user.profiles,
+      sub: { endpoint: ep.slice(0, 800), keys: { p256dh: String(sub.keys.p256dh).slice(0, 200), auth: String(sub.keys.auth).slice(0, 100) } }, ua: (request.headers.get('user-agent') || '').slice(0, 160), at: new Date().toISOString() });
+    await db.setMeta('pushsubs', all.slice(-50));
+    return json({ ok: true });
+  }
+  if (p === '/unsub') { await db.setMeta('pushsubs', ((await db.getMeta('pushsubs')) || []).filter((s) => s.sub.endpoint !== ep)); return json({ ok: true }); }
+  if (p === '/test') {
+    const s = ((await db.getMeta('pushsubs')) || []).find((x) => x.sub.endpoint === ep);
+    if (!s) return json({ error: 'Denne enhed er ikke tilmeldt' }, 404);
+    const r = await webPush(await vapidKeys(db), s.sub, { title: 'Limestudio', body: 'Notifikationer virker på denne enhed ✓', tag: 'test', url: '/' });
+    return r.ok ? json({ ok: true }) : json({ error: `Push fejlede (${r.status})` }, 502);
+  }
+  return json({ error: 'Ukendt' }, 404);
+}
 // Fallback uden AI: LinkedIn-tekst og storyline bygges af opslagsteksten
 function genFallback(caption, nFiles) {
   const txt = String(caption || '').trim();
@@ -817,7 +934,7 @@ async function publicApv(request, env, url) {
     await db.setMeta('reviews:' + id, all);
     const info = reviewItemInfo(plan, extras, a.collab, task);
     await notify(db, id, { kind: act === 'godkend' ? 'kunde-godkendt' : act === 'ret' ? 'kunde-rettelser' : 'kunde-kommentar', collab: a.collab, brand: c.brand, task, title: info.title, who: name,
-      text: act === 'godkend' ? `${name} fra ${c.brand} har godkendt “${info.title}”${text ? ': ' + text : ''}` : `${name} fra ${c.brand}${act === 'ret' ? ' ønsker rettelser' : ' har kommenteret'}: ${text}`, to: ['admin', 'creator'] });
+      text: act === 'godkend' ? `${name} fra ${c.brand} har godkendt “${info.title}”${text ? ': ' + text : ''}` : `${name} fra ${c.brand}${act === 'ret' ? ' ønsker rettelser' : ' har kommenteret'}: ${text}`, to: ['admin', 'creator'] }, env);
     return json({ ok: true, item: { task, ...clientItem(cur) } });
   }
   return json({ error: 'Ukendt' }, 404);
@@ -886,6 +1003,9 @@ async function filesApi(request, env, url, session) {
       ip: request.headers.get('cf-connecting-ip') || '', ua: (request.headers.get('user-agent') || '').slice(0, 200), sha256: sha });
     await env.FILES.put(`p/${id}/docs/signed/${file}`, await signedPdf(bytes, d.name, sigs), { httpMetadata: { contentType: 'application/pdf' } });
     await db.setMeta(`sig:${id}:${file}`, sigs);
+    const sc = (vplan.collabs || []).find((c) => (c.docs || []).some((x) => x.file === file));
+    await notify(db, id, { kind: 'underskrevet', collab: sc ? sc.key : '', brand: (sc && sc.brand) || '', who: name, to: [isAdmin ? 'creator' : 'admin'],
+      text: `${name} har underskrevet “${d.name || file}”` }, env);
     return json({ ok: true, signatures: sigs });
   }
   // Liste over uploads + links pr. opgave
@@ -912,6 +1032,7 @@ async function filesApi(request, env, url, session) {
       customMetadata: { name, by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) } });
     // Karrusel-billeder til godkendelse krydser ikke opgaven af – det sker først, når opslaget er postet
     const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
+    if (!url.searchParams.has('kladde')) await notifyTask(env, db, id, task, isAdmin, whoOf(isAdmin, session), 'upload', 'har uploadet content til', true);
     return json({ ok: true, f, done });
   }
   if ((r = rest.match(/^\/c\/([^/]+)\/([^/]+)$/))) {
@@ -948,6 +1069,7 @@ async function filesApi(request, env, url, session) {
       const parts = (b.parts || []).map((p) => ({ partNumber: Number(p.n), etag: String(p.etag) })).sort((a, c) => a.partNumber - c.partNumber);
       await up.complete(parts);
       const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
+      if (!url.searchParams.has('kladde')) await notifyTask(env, db, id, task, isAdmin, whoOf(isAdmin, session), 'upload', 'har uploadet content til', true);
       return json({ ok: true, f, done });
     }
     if (method === 'DELETE') { await up.abort().catch(() => {}); return json({ ok: true }); }
@@ -962,6 +1084,7 @@ async function filesApi(request, env, url, session) {
     const all = (await db.getMeta('rvx:' + id)) || {}, key = 'x-' + randomToken(10);
     all[key] = { collab: b.collab, title, kind: KINDS_X.includes(b.kind) ? b.kind : 'Opslag', at: new Date().toISOString(), by: isAdmin ? 'Limestudio' : (session.user.name || session.user.email) };
     await db.setMeta('rvx:' + id, all);
+    await notifyTask(env, db, id, key, isAdmin, whoOf(isAdmin, session), 'ekstra', 'har tilføjet nyt content:');
     return json({ extras: all, key });
   }
   if ((r = rest.match(/^\/extra\/([^/]+)$/)) && method === 'DELETE') {
@@ -1071,7 +1194,7 @@ async function filesApi(request, env, url, session) {
     cur.at = at;
     all[task] = cur;
     await db.setMeta('reviews:' + id, all);
-    if (note) await notify(db, id, { ...note, collab: info.collab, brand: coll.brand || '', task, title: info.title, who });
+    if (note) await notify(db, id, { ...note, collab: info.collab, brand: coll.brand || '', task, title: info.title, who }, env);
     return json(all);
   }
   // Gaver uden forpligtelser: creatoren svarer ja/nej og vælger farve + størrelse (meta gift:<profil> = { [samarbejde]: svar })
@@ -1098,7 +1221,7 @@ async function filesApi(request, env, url, session) {
     if (c.gift.task) await db.setDone(id, c.gift.task, true);
     // Sara får besked, når creatoren svarer (fx på en invitation)
     if (!isAdmin) await notify(db, id, { kind: 'svar', collab: key, brand: c.brand || '', who, to: ['admin'],
-      text: c.gift.kind === 'rsvp' ? `${who}: ${want === 'ja' ? 'deltager' : 'deltager ikke'}${ans.note ? ' · “' + ans.note + '”' : ''}` : `${who} har svaret ${want === 'ja' ? 'ja tak' : 'nej tak'}` });
+      text: c.gift.kind === 'rsvp' ? `${who}: ${want === 'ja' ? 'deltager' : 'deltager ikke'}${ans.note ? ' · “' + ans.note + '”' : ''}` : `${who} har svaret ${want === 'ja' ? 'ja tak' : 'nej tak'}` }, env);
     return json({ gifts: all, done: (await db.getMeta('done:' + id)) || [] });
   }
   // Link til det færdige opslag (fx Instagram) – opgaven krydses af
@@ -1115,6 +1238,7 @@ async function filesApi(request, env, url, session) {
       await db.setDone(id, task, true);
     }
     await db.setMeta('links:' + id, links);
+    if (method === 'POST') await notifyTask(env, db, id, task, isAdmin, whoOf(isAdmin, session), 'link', 'har tilføjet link til', true);
     return json({ links, done: (await db.getMeta('done:' + id)) || [] });
   }
   return json({ error: 'Ukendt' }, 404);
@@ -1127,7 +1251,7 @@ async function adminApi(request, env, url) {
   if (path.startsWith('/wishes')) { const r = await wishesApi(request, env, path, { admin: true }); if (r) return r; }
   const body = method === 'POST' || method === 'PATCH' ? await request.json().catch(() => ({})) : null;
   let m;
-  if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]));
+  if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]), env, true, 'Limestudio');
   if (path === '/notifs' && method === 'GET') {
     const out = {}; let total = 0;
     for (const id of Object.keys(PLANS)) { const n = notifsFor((await db.getMeta('notif:' + id)) || [], 'admin', new Set()).filter((x) => !(x.seen || []).includes('admin')).length; out[id] = n; total += n; }
@@ -1182,7 +1306,11 @@ async function adminApi(request, env, url) {
   if ((m = path.match(/^\/plan-visible\/([^/]+)$/)) && method === 'POST') {
     const id = decodeURIComponent(m[1]);
     if (!PLANS[id] || !(PLANS[id].collabs || []).some((c) => collabKey(c) === body.key)) return json({ error: 'Ukendt samarbejde' }, 400);
-    const vis = (await db.getMeta('vis:' + id)) || {}; vis[body.key] = !!body.on; await db.setMeta('vis:' + id, vis);
+    const vis = (await db.getMeta('vis:' + id)) || {}; const was = !!vis[body.key]; vis[body.key] = !!body.on; await db.setMeta('vis:' + id, vis);
+    // Creatoren får besked, når Sara selv gør et samarbejde synligt
+    const vc = (PLANS[id].collabs || []).find((c) => collabKey(c) === body.key);
+    if (body.on && !was) await notify(db, id, { kind: 'nyt-samarbejde', collab: body.key, brand: vc.brand || '', who: 'Limestudio', to: ['creator'],
+      text: `Nyt samarbejde i portalen: ${vc.brand || ''}${vc.title ? ' – ' + vc.title : ''}` }, env);
     return json({ ok: true, plan: await planFor(db, id, true) });
   }
   if ((m = path.match(/^\/profiles\/([^/]+)$/))) {
@@ -1417,6 +1545,7 @@ export default {
     if (p.startsWith('/api/public/apv/')) return publicApv(request, env, url);
     if (p.startsWith('/g/')) return page(env, request, '/approve.html');
     if (p.startsWith('/static/')) return serve(p);
+    if (p === '/sw.js') { const r = serve('/static/sw.js'); r.headers.set('service-worker-allowed', '/'); r.headers.set('cache-control', 'no-cache'); return r; }
     if (p === '/favicon.ico') return new Response(null, { status: 204 });
 
     // Alt andet kræver login
@@ -1425,6 +1554,7 @@ export default {
       if (p.startsWith('/api/')) return json({ error: 'Log ind' }, 401);
       return Response.redirect(`${url.origin}/login`, 302);
     }
+    if (p.startsWith('/api/push/')) return pushApi(request, env, url, session);
     if (p.startsWith('/api/files/')) return filesApi(request, env, url, session);
     if (p.startsWith('/api/')) return session.role === 'admin' ? adminApi(request, env, url) : viewerApi(request, env, url, session.user);
     // Hold brugeren logget ind: hver gang portalen åbnes, forlænges login med 90 dage
