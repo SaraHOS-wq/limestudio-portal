@@ -1034,4 +1034,32 @@ document.addEventListener('input', (e) => { if (e.target.id === 'brand') S.share
   if (e.target.id === 'leadQ') { S.leadQ = e.target.value; clearTimeout(S.qt); S.qt = setTimeout(() => { show(); const q = $('#leadQ'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.leadOpen) { S.leadOpen = null; show(); } });
 
+// Opdater: hent alt på ny (træk ned for at opdatere, og automatisk når appen åbnes igen efter en pause)
+let refreshing = false;
+async function refresh(quiet) {
+  if (refreshing || !S.me) return; refreshing = true;
+  try {
+    S.data = {}; for (const k of ['up', 'gift', 'rvx', 'apv', 'notif', 'rev', 'sig']) S[k] = {};
+    S.profiles = await api('/profiles');
+    renderChrome(); loadNotifCount(); await show();
+    if (!quiet) toast('Opdateret');
+  } catch (e) { if (e.message !== 'login') toast('Kunne ikke opdatere: ' + e.message); } finally { refreshing = false; }
+}
+(() => {
+  let y0 = null, dy = 0; const ptr = document.createElement('div'); ptr.className = 'ptr'; document.body.append(ptr);
+  const set = (h, txt) => { ptr.style.height = h + 'px'; ptr.style.opacity = h ? 1 : 0; ptr.textContent = txt || ''; };
+  document.addEventListener('touchstart', (e) => {
+    y0 = (window.scrollY <= 0 && e.touches.length === 1 && !e.target.closest('textarea,input,select,[contenteditable],.sheet,.lb,.overlay')) ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (y0 === null) return; dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || window.scrollY > 0) { set(0); return; }
+    const h = Math.min(70, dy / 2); set(h, h >= 45 ? '↻ Slip for at opdatere' : '↓ Træk for at opdatere'); }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (y0 !== null && dy / 2 >= 45 && window.scrollY <= 0) { set(46, 'Opdaterer …'); refresh().finally(() => set(0)); } else set(0);
+    y0 = null; dy = 0; }, { passive: true });
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 30000) refresh(true); });
+})();
+
 load().catch((e) => { if (e.message !== 'login') $('#view').innerHTML = `<p class="notice">Noget gik galt: ${esc(e.message)}</p>`; });

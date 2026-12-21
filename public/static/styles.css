@@ -437,3 +437,5 @@ html.in-hos .psync{display:inline-flex;align-items:center;gap:12px;margin-left:a
 @media (max-width:760px){.apv-item{grid-template-columns:1fr;padding:14px}.pv-frame{flex-basis:180px}}
 .rev.slim{padding:6px 16px;background:none;border:1px dashed #ddd}
 .apv-side form .row .btn{flex:1 1 auto}
+
+.ptr{position:fixed;top:0;left:0;right:0;height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#f4f4f1;color:#555;font-size:13px;letter-spacing:.02em;z-index:30;opacity:0;transition:height .15s,opacity .15s;padding-top:env(safe-area-inset-top)}
