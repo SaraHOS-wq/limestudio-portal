@@ -489,6 +489,8 @@ async function planDone(b, db, id, env, isAdmin, who) {
   const done = await db.setDone(id, key, !!b.done);
   // Den anden part får besked, når en opgave bliver krydset af (Sara 19-12-2026)
   if (b.done && !was) await notifyTask(env, db, id, key, isAdmin, who, 'udfoert', 'har krydset af:').catch((e) => console.error('notif', e));
+  // Sara 21-12-2026: Limestudio får besked om alt, hvad creatoren gør – også når et flueben fjernes
+  if (!b.done && was && !isAdmin) await notifyTask(env, db, id, key, false, who, 'fjernet', 'har fjernet fluebenet ved').catch((e) => console.error('notif', e));
   return json({ done });
 }
 
@@ -594,7 +596,9 @@ async function wishesApi(request, env, path, who) {
       next_step: who.admin ? cut(b.next_step, 200) : '', due: who.admin && /^\d{4}-\d{2}-\d{2}$/.test(b.due || '') ? b.due : null, note: who.admin ? cut(b.note, 4000) : '', reply: '',
       priority: !!b.priority, source: who.admin ? 'limestudio' : 'creator', created_by: by, created: now, updated: now, log: [{ at: now, who: by, act: 'oprettet' }],
       details: who.admin ? cleanDetails(b.details) : {} };
-    return json(out(await db.saveWish(w)));
+    const saved = await db.saveWish(w);
+    if (!who.admin) await notify(db, profile, { kind: 'oenske', collab: '', brand, who: by, to: ['admin'], text: `${by} har sendt et brand-ønske: ${brand}` }, env).catch((e) => console.error('notif', e));
+    return json(out(saved));
   }
   const m = path.match(/^\/wishes\/([^/]+)$/);
   if (!m) return null;
@@ -603,7 +607,9 @@ async function wishesApi(request, env, path, who) {
   if (method === 'DELETE') {
     // Creatoren kan trække sit eget ønske tilbage, så længe Limestudio ikke er gået i gang
     if (!who.admin && !(w.source === 'creator' && w.created_by === by && w.status === 'ny')) return json({ error: 'Ønsket er allerede i gang – skriv til Limestudio' }, 403);
-    await db.deleteWish(w.id); return json({ ok: true });
+    await db.deleteWish(w.id);
+    if (!who.admin) await notify(db, w.profile, { kind: 'oenske', collab: '', brand: w.brand, who: by, to: ['admin'], text: `${by} har trukket brand-ønsket tilbage: ${w.brand}` }, env).catch((e) => console.error('notif', e));
+    return json({ ok: true });
   }
   if (method !== 'PATCH') return json({ error: 'Ikke tilladt' }, 405);
   const b = await request.json().catch(() => ({}));
@@ -622,7 +628,9 @@ async function wishesApi(request, env, path, who) {
     if (b.status !== undefined && WISH_STATUS.includes(b.status) && b.status !== w.status) { w.log = [...w.log, { at: now, who: by, act: b.status }].slice(-40); w.status = b.status; }
   }
   w.updated = now;
-  return json(out(await db.saveWish(w)));
+  const saved = await db.saveWish(w);
+  if (!who.admin) await notify(db, w.profile, { kind: 'oenske-rettet', merge: true, collab: '', brand: w.brand, who: by, to: ['admin'], text: `${by} har rettet brand-ønsket: ${w.brand}` }, env).catch((e) => console.error('notif', e));
+  return json(out(saved));
 }
 
 async function viewerApi(request, env, url, user) {
@@ -1033,6 +1041,7 @@ async function filesApi(request, env, url, session) {
     // Karrusel-billeder til godkendelse krydser ikke opgaven af – det sker først, når opslaget er postet
     const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
     if (!url.searchParams.has('kladde')) await notifyTask(env, db, id, task, isAdmin, whoOf(isAdmin, session), 'upload', 'har uploadet content til', true);
+    else if (!isAdmin) await notifyTask(env, db, id, task, false, whoOf(false, session), 'kladde', 'har uploadet billeder (kladde) til', true);
     return json({ ok: true, f, done });
   }
   if ((r = rest.match(/^\/c\/([^/]+)\/([^/]+)$/))) {
@@ -1040,7 +1049,9 @@ async function filesApi(request, env, url, session) {
     if (!taskOk(task) || f.includes('/')) return json({ error: 'Ugyldig' }, 400);
     const key = `p/${id}/c/${task}/${f}`;
     if (method === 'GET') { const o = await r2Get(env, request, key); return sendObj(request, o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
-    if (method === 'DELETE') { await env.FILES.delete(key); return json({ ok: true }); }
+    if (method === 'DELETE') { await env.FILES.delete(key);
+      if (!isAdmin) await notifyTask(env, db, id, task, false, whoOf(false, session), 'slettet', 'har slettet en fil fra', true).catch((e) => console.error('notif', e));
+      return json({ ok: true }); }
   }
   // Store filer (fx video i original kvalitet): upload i dele direkte til R2 – ingen komprimering
   if ((r = rest.match(/^\/mpu\/([^/]+)$/)) && method === 'POST') {
@@ -1070,6 +1081,7 @@ async function filesApi(request, env, url, session) {
       await up.complete(parts);
       const done = url.searchParams.has('kladde') ? (await db.getMeta('done:' + id)) || [] : await db.setDone(id, task, true);
       if (!url.searchParams.has('kladde')) await notifyTask(env, db, id, task, isAdmin, whoOf(isAdmin, session), 'upload', 'har uploadet content til', true);
+      else if (!isAdmin) await notifyTask(env, db, id, task, false, whoOf(false, session), 'kladde', 'har uploadet billeder (kladde) til', true);
       return json({ ok: true, f, done });
     }
     if (method === 'DELETE') { await up.abort().catch(() => {}); return json({ ok: true }); }
@@ -1150,7 +1162,9 @@ async function filesApi(request, env, url, session) {
     let note = null;
     if (act === 'gem' || act === 'send') {
       if (isAdmin && act === 'send') return json({ error: 'Kun talentet sender til godkendelse' }, 400);
+      const before = cur.caption;
       if (b.caption !== undefined) cur.caption = String(b.caption || '').slice(0, 2200);
+      if (!isAdmin && act === 'gem' && cur.caption !== before) note = { kind: 'tekst', merge: true, text: `${who} har gemt opslagstekst til “${info.title}”`, to: ['admin'] };
       if (act === 'send') { if (!cur.caption.trim()) return json({ error: 'Skriv opslagsteksten først' }, 400); cur.status = 'afventer'; cur.note = '';
         note = { kind: 'sendt', text: `${who} har sendt “${info.title}” til godkendelse`, to: ['admin'] }; }
     } else if (act === 'godkend' || act === 'ret') {
@@ -1189,6 +1203,7 @@ async function filesApi(request, env, url, session) {
         list.push({ url: u.toString().slice(0, 500), name: cut(b.name, 120) || 'Fil fra Google Drive', by: who, at });
       } else list.splice(Number(b.i), 1);
       cur.drive = list.slice(0, 30);
+      if (!isAdmin) note = { kind: act, merge: true, text: act === 'drive' ? `${who} har tilføjet et Google Drive-link til “${info.title}”` : `${who} har fjernet et Google Drive-link fra “${info.title}”`, to: ['admin'] };
     } else return json({ error: 'Ukendt handling' }, 400);
     cur.log = [...(cur.log || []), { act, who, at }].slice(-30);
     cur.at = at;
@@ -1239,6 +1254,7 @@ async function filesApi(request, env, url, session) {
     }
     await db.setMeta('links:' + id, links);
     if (method === 'POST') await notifyTask(env, db, id, task, isAdmin, whoOf(isAdmin, session), 'link', 'har tilføjet link til', true);
+    else if (!isAdmin) await notifyTask(env, db, id, task, false, whoOf(false, session), 'link-fjernet', 'har fjernet linket fra', true);
     return json({ links, done: (await db.getMeta('done:' + id)) || [] });
   }
   return json({ error: 'Ukendt' }, 404);
