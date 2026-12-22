@@ -930,10 +930,11 @@ async function publicApv(request, env, url) {
   const m = url.pathname.match(/^\/api\/public\/apv\/([a-z0-9]{12,40})(\/.*)?$/);
   if (!m) return json({ error: 'Ikke fundet' }, 404);
   const db = store(env), a = await db.getMeta('apv:' + m[1]);
-  if (!a || a.off || !PLANS[a.id] || !env.FILES) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio.' }, 404);
+  if (!a || a.off || !PLANS[a.id] || !env.FILES) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio. / This link is no longer active. Please contact Limestudio.' }, 404);
+  const EN = a.lang === 'en', T = (da, en) => (EN ? en : da);
   const id = a.id, rest = m[2] || '/', method = request.method;
   const plan = await planFor(db, id, true), c = (plan.collabs || []).find((x) => x.key === a.collab);
-  if (!c) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio.' }, 404);
+  if (!c) return json({ error: T('Linket er ikke aktivt længere. Kontakt Limestudio.', 'This link is no longer active. Please contact Limestudio.') }, 404);
   const extras = (await db.getMeta('rvx:' + id)) || {};
   const shared = (all) => Object.entries(all).filter(([task, rv]) => rv && rv.client && rv.clientCollab === a.collab && reviewItemInfo(plan, extras, a.collab, task).collab === a.collab);
   let r;
@@ -943,7 +944,7 @@ async function publicApv(request, env, url) {
     for (const [task, rv] of shared(all)) { const info = reviewItemInfo(plan, extras, a.collab, task);
       items.push({ task, title: info.title, kind: info.kind, ...clientItem(rv), files: (await listTaskFiles(env, id, task)).map(({ f, name, size, type }) => ({ f, name, size, type })), sharedAt: rv.sharedAt || '' }); }
     items.sort((x, y) => String(x.sharedAt).localeCompare(String(y.sharedAt)) || x.task.localeCompare(y.task));
-    return json({ brand: c.brand, title: c.title, creator: a.creator || '', handle: a.handle || '', items });
+    return json({ brand: c.brand, title: c.title, creator: a.creator || '', handle: a.handle || '', lang: EN ? 'en' : 'da', items });
   }
   if ((r = rest.match(/^\/f\/([a-z0-9-]{3,40})\/([^/]+)$/)) && method === 'GET') {
     const task = r[1], f = decodeURIComponent(r[2]);
@@ -957,11 +958,11 @@ async function publicApv(request, env, url) {
     const all = (await db.getMeta('reviews:' + id)) || {};
     if (!shared(all).some(([t]) => t === task)) return json({ error: 'Ikke fundet' }, 404);
     const name = cut(b.name, 80).replace(/\s+/g, ' '), text = cut(b.text, 2000), act = ['kommentar', 'godkend', 'ret'].includes(b.act) ? b.act : 'kommentar';
-    if (name.length < 2) return json({ error: 'Skriv dit navn' }, 400);
-    if (act !== 'godkend' && !text) return json({ error: 'Skriv en kommentar' }, 400);
+    if (name.length < 2) return json({ error: T('Skriv dit navn', 'Please enter your name') }, 400);
+    if (act !== 'godkend' && !text) return json({ error: T('Skriv en kommentar', 'Please write a comment') }, 400);
     const cur = all[task], at = new Date().toISOString();
-    if ((cur.comments || []).length >= 300) return json({ error: 'Der er for mange kommentarer på dette content' }, 400);
-    if (text || act !== 'kommentar') cur.comments = [...(cur.comments || []), { id: randomToken(8), role: 'Kunde', who: name, text: text || (act === 'godkend' ? 'Godkendt' : ''), at, act }];
+    if ((cur.comments || []).length >= 300) return json({ error: T('Der er for mange kommentarer på dette content', 'There are too many comments on this content') }, 400);
+    if (text || act !== 'kommentar') cur.comments = [...(cur.comments || []), { id: randomToken(8), role: 'Kunde', who: name, text: text || (act === 'godkend' ? T('Godkendt', 'Approved') : ''), at, act }];
     if (act !== 'kommentar') cur.cstatus = { status: act === 'godkend' ? 'godkendt' : 'rettelser', who: name, at };
     all[task] = cur;
     await db.setMeta('reviews:' + id, all);
@@ -1135,7 +1136,9 @@ async function filesApi(request, env, url, session) {
   if (rest === '/apv' && method === 'GET') {
     if (!isAdmin) return json({});
     const map = (await db.getMeta('apvs:' + id)) || {};
-    return json(Object.fromEntries(Object.entries(map).map(([k, t]) => [k, { token: t, url: `${url.origin}/g/${t}` }])));
+    const out = {};
+    for (const [k, t] of Object.entries(map)) out[k] = { token: t, url: `${url.origin}/g/${t}`, lang: ((await db.getMeta('apv:' + t)) || {}).lang || 'da' };
+    return json(out);
   }
   if (rest === '/apv' && method === 'POST') {
     if (!isAdmin) return json({ error: 'Kun Limestudio kan dele med kunden' }, 403);
@@ -1143,8 +1146,10 @@ async function filesApi(request, env, url, session) {
     if (!(vplan.collabs || []).some((c) => c.key === b.collab)) return json({ error: 'Ukendt samarbejde' }, 400);
     const map = (await db.getMeta('apvs:' + id)) || {};
     if (!map[b.collab]) { map[b.collab] = randomToken(20); await db.setMeta('apvs:' + id, map); }
-    await db.setMeta('apv:' + map[b.collab], { id, collab: b.collab, creator: cut(b.creator, 80), handle: cut(b.handle, 60), at: new Date().toISOString() });
-    return json({ token: map[b.collab], url: `${url.origin}/g/${map[b.collab]}` });
+    const prev = (await db.getMeta('apv:' + map[b.collab])) || {};
+    const lang = b.lang === 'en' || b.lang === 'da' ? b.lang : (prev.lang || 'da');
+    await db.setMeta('apv:' + map[b.collab], { id, collab: b.collab, creator: cut(b.creator, 80) || prev.creator || '', handle: cut(b.handle, 60) || prev.handle || '', lang, at: prev.at || new Date().toISOString() });
+    return json({ token: map[b.collab], url: `${url.origin}/g/${map[b.collab]}`, lang });
   }
   if ((r = rest.match(/^\/apv\/([^/]+)$/)) && method === 'DELETE') {
     if (!isAdmin) return json({ error: 'Kun Limestudio' }, 403);
