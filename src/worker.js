@@ -706,9 +706,34 @@ async function r2Get(env, request, key) {
   if (request.headers.get('range')) { try { return await env.FILES.get(key, { range: request.headers }); } catch (_) { /* ugyldig range – hent hele filen */ } }
   return env.FILES.get(key);
 }
+// Små udgaver af billeder til visning (originalen røres ikke og kan altid hentes). Laves én gang med Cloudflare Images og gemmes i R2 under p/<profil>/t/<bredde>/…
+const THUMB_W = [400, 1080];
+async function thumbObj(env, id, task, f, w) {
+  if (!THUMB_W.includes(w)) return null;
+  const tkey = `p/${id}/t/${w}/${task}/${f}.webp`;
+  const t = await env.FILES.get(tkey);
+  if (t) return t;
+  if (!env.IMAGES) return null;
+  const o = await env.FILES.get(`p/${id}/c/${task}/${f}`);
+  if (!o) return null;
+  const ct = (o.httpMetadata && o.httpMetadata.contentType) || '';
+  if (!/^image\//.test(ct) || o.size > 70 * 1048576) { await o.body.cancel(); return null; }
+  try {
+    const out = await env.IMAGES.input(o.body).transform({ width: w, fit: 'scale-down' }).output({ format: 'image/webp', quality: 82 });
+    const buf = await out.response().arrayBuffer();
+    await env.FILES.put(tkey, buf, { httpMetadata: { contentType: 'image/webp' }, customMetadata: { name: (o.customMetadata && o.customMetadata.name) || f } });
+    return env.FILES.get(tkey);
+  } catch (e) { console.error('thumb', e && e.message); return null; }
+}
+async function fileOrThumb(env, request, url, id, task, f) {
+  const w = Number(url.searchParams.get('w') || 0);
+  if (w && !request.headers.get('range')) { const t = await thumbObj(env, id, task, f, w); if (t) return t; }
+  return r2Get(env, request, `p/${id}/c/${task}/${f}`);
+}
 function sendObj(request, obj, name, inline) {
   if (!obj) return new Response('Ikke fundet', { status: 404 });
-  const h = new Headers({ 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'accept-ranges': 'bytes' });
+  // Filnavne er unikke og ændres aldrig, så browseren må gemme dem – ellers hentes alle billeder igen ved hver visning
+  const h = new Headers({ 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'accept-ranges': 'bytes' });
   obj.writeHttpMetadata(h);
   const show = inline && INLINE_CT.test(h.get('content-type') || '');
   h.set('content-disposition', `${show ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`);
@@ -924,7 +949,7 @@ async function publicApv(request, env, url) {
     const task = r[1], f = decodeURIComponent(r[2]);
     const all = (await db.getMeta('reviews:' + id)) || {};
     if (f.includes('/') || !shared(all).some(([t]) => t === task)) return new Response('Ikke fundet', { status: 404 });
-    const o = await r2Get(env, request, `p/${id}/c/${task}/${f}`);
+    const o = url.searchParams.has('dl') ? await r2Get(env, request, `p/${id}/c/${task}/${f}`) : await fileOrThumb(env, request, url, id, task, f);
     return sendObj(request, o, (o && o.customMetadata && o.customMetadata.name) || f, !url.searchParams.has('dl'));
   }
   if ((r = rest.match(/^\/c\/([a-z0-9-]{3,40})$/)) && method === 'POST') {
@@ -1048,8 +1073,8 @@ async function filesApi(request, env, url, session) {
     const task = decodeURIComponent(r[1]), f = decodeURIComponent(r[2]);
     if (!taskOk(task) || f.includes('/')) return json({ error: 'Ugyldig' }, 400);
     const key = `p/${id}/c/${task}/${f}`;
-    if (method === 'GET') { const o = await r2Get(env, request, key); return sendObj(request, o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
-    if (method === 'DELETE') { await env.FILES.delete(key);
+    if (method === 'GET') { const o = await fileOrThumb(env, request, url, id, task, f); return sendObj(request, o, (o && o.customMetadata && o.customMetadata.name) || f, url.searchParams.has('vis')); }
+    if (method === 'DELETE') { await env.FILES.delete(key); await env.FILES.delete(THUMB_W.map((w) => `p/${id}/t/${w}/${task}/${f}.webp`));
       if (!isAdmin) await notifyTask(env, db, id, task, false, whoOf(false, session), 'slettet', 'har slettet en fil fra', true).catch((e) => console.error('notif', e));
       return json({ ok: true }); }
   }

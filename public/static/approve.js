@@ -13,7 +13,7 @@
   const KIND = { Reel: 'Video', Karrusel: 'Karrusel', Stories: 'Stories', LinkedIn: 'LinkedIn-opslag', Opslag: 'Opslag' };
   const item = (x) => {
     const furl = (f, dl) => `${API}/f/${encodeURIComponent(x.task)}/${encodeURIComponent(f.f)}${dl ? '?dl' : ''}`;
-    const media = [...x.files.map((f) => ({ url: furl(f), type: mediaType(f), name: f.name })), ...(x.drive || []).map(driveMedia)];
+    const media = [...x.files.map((f) => ({ url: furl(f) + (mediaType(f) === 'image' ? '?w=1080' : ''), type: mediaType(f), name: f.name })), ...(x.drive || []).map(driveMedia)];
     const cs = x.cstatus;
     return `<section class="apv-item" id="i-${esc(x.task)}"><div class="pvwrap">${preview({ format: x.format, name: D.creator, handle: D.handle || D.creator, caption: x.caption, gen: x.gen, media })}</div>
       <div class="apv-side"><div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="cap">${esc(KIND[x.kind] || x.kind)}</span>${cs ? `<span class="tag ${cs.status === 'godkendt' ? 'on' : 'warn'}">${cs.status === 'godkendt' ? 'Godkendt' : 'Rettelser ønsket'} af ${esc(cs.who)}</span>` : '<span class="tag">Afventer jeres svar</span>'}</div>
