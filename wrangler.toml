@@ -22,6 +22,10 @@ new_sqlite_classes = ["Store"]
 binding = "FILES"
 bucket_name = "limestudio-portal-files"
 
+# Små visningsudgaver af billeder (originalerne røres ikke)
+[images]
+binding = "IMAGES"
+
 # Hent tal fra Windsor hver nat kl. 04:00 UTC (stories gemmes før de forsvinder)
 [triggers]
 crons = ["0 4 * * *", "0 16 * * *"]

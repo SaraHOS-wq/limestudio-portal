@@ -33,6 +33,7 @@ async function load() {
   renderChrome();
   loadNotifCount();
   pushInit();
+  if (admin()) api('/push/status').then((x) => { S.pushStatus = x; if (S.tab === 'plan') show(); }).catch(() => {});
   await show();
 }
 async function getData(id) {
@@ -198,14 +199,14 @@ function planView(v, d) {
   const review = (x, fs, link) => { const rv = revs[x.key] || { status: 'kladde', caption: '' }, [lbl, on] = RS[rv.status] || RS.kladde;
     // Tomt content foldes sammen, så siden ikke bliver lang – det åbnes med ét tryk
     if (!revs[x.key] && !fs.length && !(S.rvOpen && S.rvOpen[x.key]) && !x.extra) return `<div class="rev slim" id="rv-${esc(x.key)}"><button type="button" class="ubtn" data-rvopen="${esc(x.key)}">+ Læg ${x.kind === 'Reel' ? 'video' : x.kind === 'Karrusel' ? 'billeder' : 'content'} ind til godkendelse</button></div>`;
-    const locked = !admin() && (rv.status === 'afventer' || rv.status === 'godkendt'), url = (f) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis`, dl = (f) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}`;
+    const locked = !admin() && (rv.status === 'afventer' || rv.status === 'godkendt'), url = (f, w) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis${w && isImgF(f) ? '&w=' + w : ''}`, dl = (f) => `${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}`;
     const drive = rv.drive || [], cst = rv.cstatus, coms = rv.comments || [], hasContent = fs.length || drive.length;
-    const imgs = fs.map((f) => `<span class="rthumb">${isImgF(f) ? `<a href="${url(f)}" target="_blank" rel="noopener"><img src="${url(f)}" alt="${esc(f.name)}" loading="lazy"></a>` : isVidF(f) ? `<video src="${url(f)}#t=0.1" preload="metadata" playsinline controls></video>` : `<a href="${url(f)}" target="_blank" rel="noopener"><span>${esc(f.name)}</span></a>`}<a class="rdl" href="${dl(f)}" title="Hent original · ${kb(f.size)}" aria-label="Hent original">↓</a>${locked ? '' : `<button type="button" class="ux" data-fdel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button>`}</span>`).join('')
+    const imgs = fs.map((f) => `<span class="rthumb">${isImgF(f) ? `<a href="${url(f)}" target="_blank" rel="noopener"><img src="${url(f, 400)}" alt="${esc(f.name)}" loading="lazy" decoding="async"></a>` : isVidF(f) ? `<video src="${url(f)}#t=0.1" preload="metadata" playsinline controls></video>` : `<a href="${url(f)}" target="_blank" rel="noopener"><span>${esc(f.name)}</span></a>`}<a class="rdl" href="${dl(f)}" title="Hent original · ${kb(f.size)}" aria-label="Hent original">↓</a>${locked ? '' : `<button type="button" class="ux" data-fdel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button>`}</span>`).join('')
       + drive.map((d, i) => `<span class="rthumb drive"><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer"><span><b>Google Drive</b><br>${esc(d.name)}</span></a>${locked ? '' : `<button type="button" class="ux" data-ddel="${esc(x.key)}|${i}" aria-label="Fjern link">×</button>`}</span>`).join('');
     const disc = c.disclosure ? `${c.disclosure}${c.disclosureAlt ? ' eller ' + c.disclosureAlt : ''}` : '';
     const what = x.kind === 'Reel' ? 'Video' : x.kind === 'Karrusel' ? 'Billeder' : 'Billeder og video';
     const fmt = rv.format || (x.kind === 'Stories' ? 'story' : x.kind === 'LinkedIn' ? 'linkedin' : 'ig'), pvOpen = S.pv && S.pv[x.key];
-    const media = [...fs.map((f) => ({ url: url(f), type: LS.mediaType(f), name: f.name })), ...drive.map(LS.driveMedia)];
+    const media = [...fs.map((f) => ({ url: url(f, 1080), type: LS.mediaType(f), name: f.name })), ...drive.map(LS.driveMedia)];
     return `<div class="rev" id="rv-${esc(x.key)}"><div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="cap">${esc(x.kind)} til godkendelse</span><span class="row" style="gap:6px">${rv.client ? '<span class="tag">Delt med kunden</span>' : ''}${cst ? `<span class="tag ${cst.status === 'godkendt' ? 'on' : 'warn'}">Kunden: ${cst.status === 'godkendt' ? 'godkendt' : 'rettelser'}</span>` : ''}<span class="tag ${on}">${lbl}</span></span></div>
       ${rv.status === 'rettelser' && rv.note ? `<p class="rnote"><b>Rettelser fra Limestudio:</b> ${esc(rv.note)}</p>` : ''}
       ${rv.status === 'godkendt' ? `<p class="rnote ok"><b>Godkendt.</b> ${admin() ? 'Creatoren kan poste det.' : 'Du må poste det. Indsæt linket bagefter, så er opgaven klaret.'}</p>` : ''}
@@ -327,7 +328,8 @@ function planView(v, d) {
   if (admin()) { const ap = apvs[c.key];
     h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div class="stack" style="gap:2px"><span class="cap">Kun admin · kundelink</span><b>${ap ? 'Godkendelse med ' + esc(c.brand) + ' er åben' : 'Del content med ' + esc(c.brand)}</b>
       <span class="muted" style="font-size:13px">${ap ? `${shared.length} content delt. Kunden ser kun det, du har sat “Del med kunden” på, og kan kommentere og godkende.` : 'Lav et link, som kun viser det content, du vælger at dele. Kunden kan kommentere og godkende.'}</span></div>
-      <span class="row" style="gap:8px">${ap ? `<button type="button" class="btn lime" data-copy="${esc(ap.url)}">Kopiér kundelink</button><a class="btn" href="${esc(ap.url)}" target="_blank" rel="noopener">Åbn</a><button type="button" class="ubtn" data-apvoff="${esc(c.key)}">Luk linket</button>` : `<button type="button" class="btn lime" data-apv="${esc(c.key)}">Lav kundelink</button>`}</span></div></section>`; }
+      <span class="row" style="gap:8px">${ap ? `<button type="button" class="btn lime" data-copy="${esc(ap.url)}">Kopiér kundelink</button><a class="btn" href="${esc(ap.url)}" target="_blank" rel="noopener">Åbn</a><button type="button" class="ubtn" data-apvoff="${esc(c.key)}">Luk linket</button>` : `<button type="button" class="btn lime" data-apv="${esc(c.key)}">Lav kundelink</button>`}</span></div>
+      ${ap ? `<div class="row" style="gap:6px;align-items:center"><span class="muted" style="font-size:13px">Sprog på kundelinket:</span>${[['da', 'Dansk'], ['en', 'English']].map(([l, n]) => `<button type="button" class="pill ${(ap.lang || 'da') === l ? 'on' : ''}" data-apvlang="${esc(c.key)}|${l}">${n}</button>`).join('')}</div>` : ''}</section>`; }
   let contentCard = `<section class="card" id="s-content"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="stack" style="gap:4px"><span class="cap">Content til godkendelse</span><h2>Samlet overblik</h2></span><button type="button" class="btn" data-xnew="${esc(c.key)}">+ Nyt content</button></div>
     ${S.xnew === c.key ? `<form class="row xform" data-xform="${esc(c.key)}" style="gap:8px;flex-wrap:wrap"><input name="t" placeholder="Titel, fx “LinkedIn-opslag om lanceringen”" required maxlength="120" style="flex:2;min-width:220px"><select name="k">${['Reel', 'Karrusel', 'Stories', 'LinkedIn', 'Opslag'].map((k) => `<option>${k}</option>`).join('')}</select><button type="submit" class="btn lime">Opret</button><button type="button" class="ubtn" data-xnew="">Fortryd</button></form>` : ''}
     ${rItems.length ? `<div class="rlist">${rItems.map((x) => { const rv = revs[x.key] || {}, [lbl, on] = RS[rv.status] || RS.kladde, nc = (rv.comments || []).length, cs = rv.cstatus;
@@ -817,6 +819,10 @@ async function pushOff() {
   S.push.sub = null; toast('Notifikationer er slået fra på denne enhed'); show();
 }
 function pushBox() {
+  const st = admin() && S.pushStatus ? `<p class="muted" style="font-size:12px;margin:0">Telefoner/computere med notifikationer: Limestudio ${S.pushStatus.admin} · creator ${S.pushStatus.creatorN}${S.pushStatus.creator.length ? ' (' + S.pushStatus.creator.map(esc).join(', ') + ')' : ''}${(S.pushStatus.log || []).length ? `<br>Seneste push: ${S.pushStatus.log.slice(0, 4).map((l) => `${new Date(l.at).toLocaleString("da-DK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} til ${esc(l.who || l.role)} ${l.status >= 200 && l.status < 300 ? '✓' : '✗ ' + (l.status || '') + ' ' + esc(l.err || '')}`).join(' · ')}` : ''}</p>` : '';
+  return st + pushBox1();
+}
+function pushBox1() {
   if (S.push.sub && Notification.permission === 'granted') return `<p class="muted" style="font-size:13px;margin:0">🔔 Notifikationer er slået til på denne enhed · <button type="button" class="ubtn" data-push="test">Send test</button> <button type="button" class="ubtn" data-push="off">Slå fra</button></p>`;
   if (S.push.hide) return '';
   const wrap = (body) => `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px;align-items:flex-start"><span class="stack" style="gap:4px"><span class="cap">Få besked på telefonen</span>${body}</span><button type="button" class="ubtn" data-push="hide" aria-label="Skjul">×</button></div></section>`;
@@ -833,6 +839,8 @@ async function loadNotifCount() {
     else if (S.me.sections.includes('plan')) { let t = 0; for (const p of S.profiles) { try { t += (await api('/files/' + encodeURIComponent(p.id) + '/notifs')).filter((n) => n.unread).length; } catch (_) {} } S.ncount = t; }
   } catch (_) { S.ncount = 0; }
   setBadge(S.ncount);
+  // Inde i HOS Studio: fortæl menuen, hvor mange ulæste der er (grønt tal ved Samarbejder)
+  if (admin() && inFrame) { try { parent.postMessage({ hosCreatorNotifs: S.ncount || 0 }, location.origin); } catch (_) {} }
   renderChrome();
 }
 document.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.fold) { S.fold = S.fold || {}; S.fold[d.dataset.fold] = d.open; } }, true);
@@ -886,6 +894,9 @@ document.addEventListener('click', async (e) => {
   if (ds.apv) { const pr = S.profiles.find((x) => x.id === S.cur) || {};
     try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/apv', { method: 'POST', body: { collab: ds.apv, creator: nameOf(pr), handle: pr.username } }); S.apv[S.cur] = { ...(S.apv[S.cur] || {}), [ds.apv]: r };
       try { await navigator.clipboard.writeText(r.url); toast('Kundelinket er lavet og kopieret'); } catch { toast('Kundelinket er lavet'); } } catch (err) { toast(err.message); }
+    return show(); }
+  if (ds.apvlang) { const [ck, lang] = ds.apvlang.split('|');
+    try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/apv', { method: 'POST', body: { collab: ck, lang } }); S.apv[S.cur] = { ...(S.apv[S.cur] || {}), [ck]: r }; toast(lang === 'en' ? 'Kundelinket er nu på engelsk' : 'Kundelinket er nu på dansk'); } catch (err) { toast(err.message); }
     return show(); }
   if (ds.apvoff) { if (!confirm('Luk kundelinket? Kunden kan ikke længere åbne det. Kommentarerne bliver liggende.')) return;
     try { await api('/files/' + encodeURIComponent(S.cur) + '/apv/' + encodeURIComponent(ds.apvoff), { method: 'DELETE' }); const m = { ...(S.apv[S.cur] || {}) }; delete m[ds.apvoff]; S.apv[S.cur] = m; toast('Linket er lukket'); } catch (err) { toast(err.message); }
