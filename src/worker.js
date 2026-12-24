@@ -1100,6 +1100,8 @@ async function publicApv(request, env, url) {
     if ((cur.comments || []).length >= 300) return json({ error: T('Der er for mange kommentarer på dette content', 'There are too many comments on this content') }, 400);
     if (text || act !== 'kommentar') cur.comments = [...(cur.comments || []), { id: randomToken(8), role: 'Kunde', who: name, text: text || (act === 'godkend' ? T('Godkendt', 'Approved') : ''), at, act }];
     if (act !== 'kommentar') cur.cstatus = { status: act === 'godkend' ? 'godkendt' : 'rettelser', who: name, at };
+    // Kunden ønsker rettelser: punktet går tilbage til creatoren, som kan rette og sende igen
+    if (act === 'ret') { cur.status = 'rettelser'; cur.note = `${c.brand}: ${text}`.slice(0, 1000); }
     all[task] = cur;
     await db.setMeta('reviews:' + id, all);
     const info = reviewItemInfo(plan, extras, a.collab, task);
@@ -1108,6 +1110,64 @@ async function publicApv(request, env, url) {
     return json({ ok: true, item: { task, ...clientItem(cur) } });
   }
   return json({ error: 'Ukendt' }, 404);
+}
+
+/* ------------------------------------------------------------------ */
+/* Godkendelse: alt content til godkendelse samlet ét sted (Sara 24-12-2026)
+   Admin ser alle profiler; en creator ser sine egne profiler (kun synlige samarbejder).
+   Hvert punkt får et trin, så man kan se, hvem der skal gøre noget. */
+/* ------------------------------------------------------------------ */
+function approvalStage(rv, nfiles) {
+  const cs = rv.cstatus && rv.cstatus.status;
+  if (cs === 'godkendt') return 'faerdig';
+  if (rv.status === 'afventer') return 'lime';
+  if (rv.status === 'rettelser') return 'creator';
+  if (rv.status === 'godkendt') return rv.client ? 'kunde' : 'klar';
+  return nfiles || String(rv.caption || '').trim() ? 'creator' : null;
+}
+async function approvalsApi(request, env, url, session) {
+  const isAdmin = session.role === 'admin', db = store(env), role = isAdmin ? 'admin' : 'creator';
+  if (!env.FILES) return json({ items: [] });
+  const ids = isAdmin ? [...new Set([...Object.keys(PLANS), ...(await db.collabProfiles())])]
+    : (session.user.sections.includes('plan') ? session.user.profiles : []);
+  const profs = Object.fromEntries((await db.listProfiles()).map((p) => [p.id, p]));
+  const items = [];
+  for (const id of ids) {
+    if (!(await planSource(db, id))) continue;
+    const plan = await planFor(db, id, isAdmin), keys = new Set((plan.collabs || []).map((c) => c.key));
+    const all = (await db.getMeta('reviews:' + id)) || {}, extras = (await db.getMeta('rvx:' + id)) || {};
+    const apvs = isAdmin ? ((await db.getMeta('apvs:' + id)) || {}) : {};
+    const unread = notifsFor((await db.getMeta('notif:' + id)) || [], role, keys).filter((n) => !(n.seen || []).includes(role));
+    // Filer pr. opgave (én liste pr. profil)
+    const files = {}; let cursor;
+    do {
+      const l = await env.FILES.list({ prefix: `p/${id}/c/`, cursor, include: ['customMetadata', 'httpMetadata'] });
+      for (const o of l.objects) { const parts = o.key.split('/'); if (parts.length !== 5) continue;
+        (files[parts[3]] = files[parts[3]] || []).push({ f: parts[4], name: (o.customMetadata && o.customMetadata.name) || parts[4], type: (o.httpMetadata && o.httpMetadata.contentType) || '', at: o.uploaded }); }
+      cursor = l.truncated ? l.cursor : null;
+    } while (cursor);
+    const tasks = new Set([...Object.keys(all), ...Object.keys(files).filter((t) => !t.startsWith('ms-'))]);
+    for (const task of tasks) {
+      const rv = all[task] || {}, fs = (files[task] || []).sort((a, b) => a.f.localeCompare(b.f));
+      const info = reviewItemInfo(plan, extras, rv.clientCollab || '', task);
+      if (!keys.has(info.collab)) continue;
+      // Kun content-punkter (karrusel, reel, stories, LinkedIn, ekstra content) – ikke almindelige filer på andre opgaver
+      if (!all[task] && !extras[task] && info.kind === 'Opslag') continue;
+      const stage = approvalStage(rv, fs.length);
+      if (!stage) continue;
+      const c = (plan.collabs || []).find((x) => x.key === info.collab) || {};
+      const com = (rv.comments || []).slice(-1)[0] || null;
+      const news = unread.filter((n) => n.task === task);
+      const p = profs[id] || {};
+      items.push({ profile: id, profileName: p.display_name || p.name || p.username || '', handle: p.username || '', collab: info.collab, brand: c.brand || '', task, title: info.title, kind: info.kind,
+        stage, status: rv.status || 'kladde', note: rv.note || '', client: !!rv.client, cstatus: rv.cstatus || null, caption: String(rv.caption || '').slice(0, 300),
+        files: fs.slice(0, 4).map(({ f, name, type }) => ({ f, name, type })), nfiles: fs.length, comment: com && { role: com.role, who: com.who, text: String(com.text || '').slice(0, 240), at: com.at },
+        news: news.map((n) => n.id), newsKunde: news.some((n) => /^kunde-/.test(n.kind)), link: isAdmin && apvs[info.collab] ? `${url.origin}/g/${apvs[info.collab]}` : '',
+        at: rv.at || (fs.length ? fs[fs.length - 1].at : '') || '' });
+    }
+  }
+  items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return json({ role, items });
 }
 
 async function filesApi(request, env, url, session) {
@@ -1332,12 +1392,26 @@ async function filesApi(request, env, url, session) {
       if (b.caption !== undefined) cur.caption = String(b.caption || '').slice(0, 2200);
       if (!isAdmin && act === 'gem' && cur.caption !== before) note = { kind: 'tekst', merge: true, text: `${who} har gemt opslagstekst til “${info.title}”`, to: ['admin'] };
       if (act === 'send') { if (!cur.caption.trim()) return json({ error: 'Skriv opslagsteksten først' }, 400); cur.status = 'afventer'; cur.note = '';
+        // Ny version efter kundens rettelser: kunden ser den først, når Limestudio har godkendt den igen
+        if (cur.cstatus && cur.cstatus.status === 'rettelser') { cur.client = false; cur.cstatus = null; }
         note = { kind: 'sendt', text: `${who} har sendt “${info.title}” til godkendelse`, to: ['admin'] }; }
     } else if (act === 'godkend' || act === 'ret') {
       if (!isAdmin) return json({ error: 'Kun Limestudio kan godkende' }, 403);
       cur.status = act === 'godkend' ? 'godkendt' : 'rettelser';
       cur.note = String(b.note || '').slice(0, 1000);
       note = { kind: act === 'godkend' ? 'godkendt' : 'rettelser', text: act === 'godkend' ? `Limestudio har godkendt “${info.title}”` : `Limestudio beder om rettelser til “${info.title}”: ${cur.note}`, to: ['creator'] };
+    } else if (act === 'tilkunde') {
+      // Ét tryk: godkend, del med kunden og sørg for at samarbejdet har et kundelink
+      if (!isAdmin) return json({ error: 'Kun Limestudio kan dele med kunden' }, 403);
+      const was = cur.status;
+      cur.status = 'godkendt'; cur.note = ''; cur.client = true; cur.clientCollab = info.collab; cur.sharedAt = at; cur.cstatus = null;
+      const map = (await db.getMeta('apvs:' + id)) || {};
+      if (!map[info.collab]) {
+        map[info.collab] = randomToken(20); await db.setMeta('apvs:' + id, map);
+        const pr = (await db.listProfiles()).find((x) => x.id === id) || {};
+        await db.setMeta('apv:' + map[info.collab], { id, collab: info.collab, creator: cut(b.creator, 80) || pr.display_name || pr.username || '', handle: cut(b.handle, 60) || pr.username || '', lang: b.lang === 'en' ? 'en' : 'da', at });
+      } else { const a = (await db.getMeta('apv:' + map[info.collab])) || {}; if (a.off) await db.setMeta('apv:' + map[info.collab], { ...a, off: false }); }
+      if (was !== 'godkendt') note = { kind: 'godkendt', text: `Limestudio har godkendt “${info.title}” og sendt det til ${coll.brand || 'kunden'}`, to: ['creator'] };
     } else if (act === 'share') {
       if (!isAdmin) return json({ error: 'Kun Limestudio kan dele med kunden' }, 403);
       cur.client = !!b.on; cur.clientCollab = info.collab; if (cur.client) cur.sharedAt = at;
@@ -1749,6 +1823,7 @@ export default {
       return Response.redirect(`${url.origin}/login`, 302);
     }
     if (p.startsWith('/api/push/')) return pushApi(request, env, url, session);
+    if (p === '/api/approvals') return approvalsApi(request, env, url, session);
     if (p.startsWith('/api/files/')) return filesApi(request, env, url, session);
     if (p.startsWith('/api/')) return session.role === 'admin' ? adminApi(request, env, url) : viewerApi(request, env, url, session.user);
     // Hold brugeren logget ind: hver gang portalen åbnes, forlænges login med 90 dage

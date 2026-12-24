@@ -4,9 +4,9 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null, rateRows: null, deal: null, editing: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['earn', 'Indtjening'], ['dashboard', 'Dashboard'], ['strategy', 'Content strategi'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['approve', 'Godkendelse'], ['earn', 'Indtjening'], ['dashboard', 'Dashboard'], ['strategy', 'Content strategi'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
-const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id === 'earn' ? 'plan' : id));
+const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id === 'earn' || id === 'approve' ? 'plan' : id));
 // Portalen kan også køre inde i HOS Studio under /creator – alle API-kald og links skal have samme forstavelse
 const API = (/^\/creator(\/|$)/.test(location.pathname) ? '/creator' : '') + '/api';
 const api = async (path, opts = {}) => {
@@ -44,7 +44,7 @@ async function getData(id) {
 function renderChrome() {
   document.body.classList.toggle('adm', !!admin());
   document.body.classList.toggle('one', !admin() && S.profiles.length <= 1);
-  $('#tabs').innerHTML = tabs().map(([id, l]) => `<button type="button" class="pill ${S.tab === id ? 'on' : ''}" data-tab="${id}">${l}${id === 'plan' && S.ncount ? ` <span class="nbadge">${S.ncount}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = tabs().map(([id, l]) => `<button type="button" class="pill ${S.tab === id ? 'on' : ''}" data-tab="${id}">${l}${id === 'plan' && S.ncount ? ` <span class="nbadge">${S.ncount}</span>` : ''}${id === 'approve' && S.acount ? ` <span class="nbadge">${S.acount}</span>` : ''}</button>`).join('');
   const ls = S.status && S.status.lastSync;
   $('#synced').textContent = ls ? `Opdateret ${day(ls.at)} kl. ${new Date(ls.at).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}` : (S.status && !S.status.windsor ? 'Windsor-nøgle mangler' : 'Ikke hentet endnu');
   $('#pbar').innerHTML = `<span class="cap" style="margin-right:6px">Profil</span>` + S.profiles.map((p) => `
@@ -78,6 +78,7 @@ async function show() {
     return;
   }
   if (S.tab === 'overview') return overview(v);
+  if (S.tab === 'approve') return window.LSApprove.view(v, approveCtx());
   v.innerHTML = '<p class="muted">Henter …</p>';
   const d = await getData(S.cur);
   if (S.tab === 'strategy') return admin() && window.LSStrategy ? window.LSStrategy.view(v, d, { api, toast, nameOf, current: () => S.cur }) : (v.innerHTML = '<p class="muted">Ikke tilgængelig.</p>');
@@ -989,10 +990,22 @@ function pushBox1() {
 // App-ikonets tal (iPhone/Mac): antal ulæste
 const setBadge = (n) => { try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch (_) {} };
 // Antal ulæste notifikationer (vises på fanen Samarbejder)
+// "Godkendelse": samlet sted for content til godkendelse (approvals.js)
+function approveCtx() {
+  return { API, api, toast, admin, many: () => S.profiles.length > 1, isTab: () => S.tab === 'approve',
+    setCount: (n) => { if (S.acount !== n) { S.acount = n; renderChrome(); } }, refreshNotifs: () => loadNotifCount(),
+    invalidate: (id) => { S.rev[id] = undefined; },
+    open: async (profile, collab, task) => {
+      S.cur = profile; S.collab = null; const d = await getData(profile), i = d && d.plan ? d.plan.collabs.findIndex((x) => x.key === collab) : -1;
+      if (i >= 0) { S.collab = i; if (admin()) S.cOpen = { ...(S.cOpen || {}), [task]: true }; }
+      S.tab = 'plan'; renderChrome(); window.scrollTo(0, 0); await show(); if (i >= 0) setTimeout(() => toContent(task), 300);
+    } };
+}
 async function loadNotifCount() {
   try { if (admin()) S.ncount = (await api('/notifs')).total || 0;
     else if (S.me.sections.includes('plan')) { let t = 0; for (const p of S.profiles) { try { t += (await api('/files/' + encodeURIComponent(p.id) + '/notifs')).filter((n) => n.unread).length; } catch (_) {} } S.ncount = t; }
   } catch (_) { S.ncount = 0; }
+  if (window.LSApprove && S.me && (admin() || S.me.sections.includes('plan'))) S.acount = await window.LSApprove.count(approveCtx());
   setBadge(S.ncount);
   // Inde i HOS Studio: fortæl menuen, hvor mange ulæste der er (grønt tal ved Samarbejder)
   if (admin() && inFrame) { try { parent.postMessage({ hosCreatorNotifs: S.ncount || 0 }, location.origin); } catch (_) {} }

@@ -12,6 +12,7 @@ const files = {
   '/static/common.js': ['public/static/common.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['public/static/app.js', 'text/javascript; charset=utf-8'],
   '/static/earn.js': ['public/static/earn.js', 'text/javascript; charset=utf-8'],
+  '/static/approvals.js': ['public/static/approvals.js', 'text/javascript; charset=utf-8'],
   '/static/strategy.js': ['public/static/strategy.js', 'text/javascript; charset=utf-8'],
   '/static/brand.js': ['public/static/brand.js', 'text/javascript; charset=utf-8'],
   '/static/approve.js': ['public/static/approve.js', 'text/javascript; charset=utf-8'],
