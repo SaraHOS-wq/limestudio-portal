@@ -160,7 +160,7 @@ window.LS = (() => {
       const grid = media.length > 1 ? `<div class="pv-li-grid n${Math.min(media.length, 4)}">${media.slice(0, 4).map((m, i) => `<div>${one(m)}${i === 3 && media.length > 4 ? `<span class="pv-more">+${media.length - 4}</span>` : ''}</div>`).join('')}</div>` : `<div class="pv-li-one">${one(media[0])}</div>`;
       return `<div class="pv pv-li"><div class="pv-li-head">${av}<span><b>${esc(name)}</b><small>Creator · ${L('1 t', '1h')} · 🌐</small></span><span class="pv-follow">${L('+ Følg', '+ Follow')}</span></div>
         <div class="pv-li-text">${text(body) || L('<span class="muted">Ingen tekst endnu – tryk “Generér opslag”.</span>', '<span class="muted">No text yet.</span>')}</div>${grid}
-        <div class="pv-li-bar"><span>👍 ${L('Synes godt om', 'Like')}</span><span>💬 ${L('Kommentér', 'Comment')}</span><span>🔁 ${L('Del', 'Repost')}</span><span>➤ Send</span></div></div>`;
+        <div class="pv-li-bar"><span>👍 <em>${L('Synes godt om', 'Like')}</em></span><span>💬 <em>${L('Kommentér', 'Comment')}</em></span><span>🔁 <em>${L('Del', 'Repost')}</em></span><span>➤ <em>Send</em></span></div></div>`;
     }
     if (fmt === 'story') {
       const st = (o.gen && o.gen.story && o.gen.story.length) ? o.gen.story : (media.length ? media.map((_, i) => ({ text: i === 0 ? String(o.caption || '').split(/\n/)[0].slice(0, 120) : '', media: i })) : [{ text: String(o.caption || '').slice(0, 120), media: null }]);
