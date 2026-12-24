@@ -42,6 +42,7 @@ async function getData(id) {
 }
 
 function renderChrome() {
+  document.body.classList.toggle('adm', !!admin());
   document.body.classList.toggle('one', !admin() && S.profiles.length <= 1);
   $('#tabs').innerHTML = tabs().map(([id, l]) => `<button type="button" class="pill ${S.tab === id ? 'on' : ''}" data-tab="${id}">${l}${id === 'plan' && S.ncount ? ` <span class="nbadge">${S.ncount}</span>` : ''}</button>`).join('');
   const ls = S.status && S.status.lastSync;
@@ -242,7 +243,21 @@ function planView(v, d) {
     return `<div class="upl">${fs.map((f) => `<span class="ufile"><a href="${fbase}/c/${encodeURIComponent(x.key)}/${encodeURIComponent(f.f)}?vis" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${kb(f.size)}</span><button type="button" class="ux" data-fdel="${esc(x.key)}|${esc(f.f)}" aria-label="Slet ${esc(f.name)}">×</button></span>`).join('')}
       ${link ? `<span class="ufile">Link: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a><button type="button" class="ux" data-ldel="${esc(x.key)}" aria-label="Fjern link">×</button></span>` : ''}
       <span class="uacts"><button type="button" class="ubtn" data-up="${esc(x.key)}">+ Tilføj content</button><button type="button" class="ubtn" data-link="${esc(x.key)}">${link ? 'Skift link' : '+ Link til opslaget'}</button></span></div>`; };
-  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>${content(x)}`;
+  // Admin: content bor ét sted (afsnittet "Content"/"Godkendt content"). Under opgaverne står kun en linje, der fører derhen
+  const reviewable = (x) => !x.date && (x.extra || RKINDS.includes(x.kind)), filesOf = (k) => up.files.filter((f) => f.task === k);
+  const hasReview = (x) => !!(x.extra || revs[x.key] || filesOf(x.key).length || (admin() && S.rvOpen && S.rvOpen[x.key]));
+  const statusOf = (x) => (revs[x.key] || {}).status || 'kladde';
+  const ATXT = { afventer: 'Venter på din godkendelse', kladde: 'Kladde hos creatoren', rettelser: 'Rettelser hos creatoren', godkendt: 'Godkendt' };
+  const okAt = (rv) => { const l = [...(rv.log || [])].reverse().find((y) => y.act === 'godkend'); return l ? l.at : rv.at; };
+  const dayOf = (iso) => (iso ? dShort(new Date(iso).toLocaleDateString('sv-SE')) : '');
+  const thumbs = (k, max) => { const fs = filesOf(k), n = (((revs[k] || {}).drive) || []).length, rest = fs.length + n - Math.min(fs.length, max);
+    return fs.slice(0, max).map((f) => { const u = `${fbase}/c/${encodeURIComponent(k)}/${encodeURIComponent(f.f)}?vis`;
+      return isImgF(f) ? `<img src="${u}&w=400" alt="" loading="lazy" decoding="async">` : isVidF(f) ? `<video src="${u}#t=0.1" preload="metadata" muted playsinline></video>` : `<span class="cmore">Fil</span>`; }).join('')
+      + (rest > 0 ? `<span class="cmore">${fs.length ? '+' + rest : 'Drive'}</span>` : !fs.length ? `<span class="cmore">${(revs[k] || {}).caption ? 'Tekst' : 'Tomt'}</span>` : ''); };
+  const clientTxt = (rv) => (!rv.cstatus ? '' : rv.cstatus.status === 'godkendt' ? 'Kunden har godkendt' : 'Kunden ønsker rettelser');
+  const taskContent = (x) => (!admin() || !reviewable(x) || up.off || !hasReview(x) ? content(x)
+    : `<div class="cref"><span class="muted">${ATXT[statusOf(x)]}</span><button type="button" class="ubtn" data-copen="${esc(x.key)}">Se content</button></div>`);
+  const check = (x) => `<label class="chk ${done.has(x.key) ? 'done' : ''}"><input type="checkbox" data-done="${x.key}" ${done.has(x.key) ? 'checked' : ''}><span class="box"></span><span class="txt">${esc(x.text)}</span><span class="tag">${esc(x.kind)}</span></label>${taskContent(x)}`;
   const bar = (n, t) => `<div class="pgbar"><span style="width:${t ? Math.round((n / t) * 100) : 0}%"></span></div>`;
   const period = (c) => `${span(c.from, c.to)} ${c.to.slice(0, 4)}`;
   const list = plan.collabs.map((c, i) => ({ c, i, m: model(c) })).sort((a, b) => a.c.from.localeCompare(b.c.from));
@@ -259,6 +274,12 @@ function planView(v, d) {
       return m.nextItem ? { i, c, key: m.nextItem.key, text: m.nextItem.text, due: m.nextDue, late: m.nextDue < today } : null; }).filter(Boolean).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
     const dueTxt = (d) => { if (!d) return ''; const n = Math.round((new Date(d) - new Date(today)) / 864e5); return n < 0 ? 'For sent' : n === 0 ? 'I dag' : n === 1 ? 'I morgen' : n <= 14 ? `Om ${n} dage` : dShort(d); };
     const todoBox = todo.length ? `<section class="card todo"><span class="cap">${first ? 'Det skal du nu' : 'Næste deadlines'}</span>${todo.slice(0, 6).map((x) => `<button type="button" class="trow ${x.late ? 'late' : ''}" data-todo="${x.i}|${esc(x.key)}"><span class="tmain"><b>${esc(x.c.brand)}</b><span>${esc(x.text)}</span></span><span class="tag ${x.late ? 'warn' : x.ask ? 'on' : ''}">${x.ask && !x.due ? 'Svar' : dueTxt(x.due)}</span></button>`).join('')}</section>` : '';
+    // Admin: content på tværs af alle samarbejder – det, der venter, og det, der er godkendt
+    const allC = admin() ? list.flatMap(({ c, m }) => [...m.all.filter((x) => reviewable(x) && hasReview(x)), ...Object.entries(extras).filter(([, e]) => e.collab === c.key).map(([k, e]) => ({ key: k, text: e.title, kind: e.kind, extra: true }))].map((x) => ({ x, c, rv: revs[x.key] || {} }))) : [];
+    const waitC = allC.filter(({ rv }) => rv.status === 'afventer'), okC = allC.filter(({ rv }) => rv.status === 'godkendt').sort((a, b) => String(okAt(b.rv)).localeCompare(String(okAt(a.rv))));
+    const waitBox = waitC.length ? `<section class="card todo"><span class="cap">Venter på din godkendelse</span>${waitC.map(({ x, c, rv }) => `<button type="button" class="trow" data-nopen="${esc(c.key)}|${esc(x.key)}"><span class="tmain"><b>${esc(c.brand)}</b><span>${esc(x.text)}${clientTxt(rv) ? ' · ' + clientTxt(rv) : ''}</span></span><span class="go">Se og godkend</span></button>`).join('')}</section>` : '';
+    const okBox = okC.length ? `<section class="stack" style="gap:14px;max-width:none"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Godkendt content <span class="muted">(${okC.length})</span></h2>${okC.length > 6 ? `<button type="button" class="ubtn" data-okall="1">${S.okAll ? 'Vis færre' : 'Vis alle'}</button>` : ''}</div>
+      <div class="okgrid">${okC.slice(0, S.okAll ? undefined : 6).map(({ x, c, rv }) => `<button type="button" class="okcard" data-nopen="${esc(c.key)}|${esc(x.key)}"><span class="okimg">${thumbs(x.key, 1).replace(/<span class="cmore">\+\d+<\/span>/, '')}</span><b>${esc(c.brand)}</b><span>${esc(x.text)}</span><span class="muted">Godkendt ${dayOf(okAt(rv))}</span></button>`).join('')}</div></section>` : '';
     const card = ({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
         <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' || m.status === 'Deltager' ? 'on' : m.status === 'Afventer svar' ? 'warn' : ''}">${m.status}</span></span>
         ${admin() && !c.visible ? '<span class="tag" style="border-color:#c2410c;color:#c2410c;align-self:flex-start">Skjult for creator</span>' : ''}
@@ -269,9 +290,10 @@ function planView(v, d) {
       </span></button>`;
     const fold = (id, sum, body) => `<details class="fold" data-fold="${id}" ${(S.fold || {})[id] ? 'open' : ''}><summary><span>${sum}</span></summary>${body}</details>`;
     v.innerHTML = `<div class="plan wide">${pushBox()}${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2>${admin() ? '<button type="button" class="btn" data-cnew="1">+ Nyt samarbejde</button>' : '<span class="muted mh" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span>'}</div>
-    ${window.LSEarn.strip(plan)}
+    ${waitBox}${window.LSEarn.strip(plan)}
     ${todoBox}
     <div class="ccards">${active.map(card).join('')}</div>
+    ${okBox}
     ${finished.length ? fold('done', `Afsluttede samarbejder <span class="muted">(${finished.length})</span>`, `<div class="ccards">${finished.map(card).join('')}</div>`) : ''}
     ${fold('wish', first ? 'Brand-ønsker · hvem drømmer du om at arbejde med?' : 'Brand-ønsker', wishBlock(p))}
     ${(plan.trips || []).length ? fold('trips', `Rejser <span class="muted">(${plan.trips.length})</span>`, `<div class="stack" style="gap:6px;max-width:760px">${plan.trips.map(tripLine).join('')}</div>`) : ''}
@@ -300,7 +322,12 @@ function planView(v, d) {
   } else h += `
   <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
     <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>%%JUMP%%`;
-  if (admin()) h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center"><div class="stack" style="gap:2px"><span class="cap">Kun admin</span><b>${c.visible ? 'Synlig for creatoren' : 'Skjult for creatoren'}</b><span class="muted" style="font-size:13px">${c.visible ? 'Creatoren kan se samarbejdet i sin portal.' : 'Kun du kan se samarbejdet. Slå det til, når creatoren må se det.'}</span></div><span class="row" style="gap:8px"><button type="button" class="btn" data-cedit="${esc(c.key)}">Ret samarbejde</button><button type="button" class="btn ${c.visible ? '' : 'lime'}" data-cvis="${esc(c.key)}" data-on="${c.visible ? 0 : 1}">${c.visible ? 'Skjul for creator' : 'Gør synlig for creator'}</button></span></div></section>`;
+  // Kun admin: synlighed og kundelink samlet ét sted, med én tydelig handling pr. linje
+  if (admin()) { const ap = apvs[c.key], nShared = Object.values(revs).filter((r) => r.client && r.clientCollab === c.key).length, lang = (ap && ap.lang) || 'da';
+    h += `<section class="card admbar"><div class="arow"><span class="stack" style="gap:2px"><span class="cap">Creatoren</span><span>${c.visible ? 'Kan se samarbejdet' : 'Kan ikke se samarbejdet endnu'}</span></span><span class="acts">${c.visible ? `<button type="button" class="ubtn" data-cvis="${esc(c.key)}" data-on="0">Skjul</button>` : ''}<button type="button" class="ubtn" data-cedit="${esc(c.key)}">Ret samarbejde</button>${c.visible ? '' : `<button type="button" class="btn lime" data-cvis="${esc(c.key)}" data-on="1">Gør synlig</button>`}</span></div>
+      ${briefMode ? '' : `<div class="arow"><span class="stack" style="gap:2px"><span class="cap">Kundelink</span><span>${ap ? `Åbent for ${esc(c.brand)} <span class="muted">· ${nShared ? nShared + ' content delt' : 'intet content delt endnu'}</span>` : `<span class="muted">Lad ${esc(c.brand)} se og godkende det content, du deler</span>`}</span>
+        ${ap ? `<span class="lang"><span class="muted">Sprog</span>${[['da', 'Dansk'], ['en', 'Engelsk']].map(([l, n]) => `<button type="button" class="${lang === l ? 'on' : ''}" aria-pressed="${lang === l}" data-apvlang="${esc(c.key)}|${l}">${n}</button>`).join('')}</span>` : ''}</span>
+        <span class="acts">${ap ? `<button type="button" class="ubtn" data-apvoff="${esc(c.key)}">Luk linket</button><a class="ubtn" href="${esc(ap.url)}" target="_blank" rel="noopener">Åbn</a><button type="button" class="btn" data-copy="${esc(ap.url)}">Kopiér link</button>` : `<button type="button" class="btn" data-apv="${esc(c.key)}">Lav kundelink</button>`}</span></div>`}</section>`; }
   // Gave uden forpligtelser: billeder af mulighederne + svar (ja/nej, farve, størrelse)
   if (c.gift) { const g = c.gift, a = gifts[c.key], editing = S.giftEdit === c.key || !a, opts = g.options || [], accept = g.kind === 'accept' || g.kind === 'rsvp', rsvp = g.kind === 'rsvp';
     const groups = [...new Set(opts.map((o) => o.model))];
@@ -329,22 +356,32 @@ function planView(v, d) {
   // Samlet overblik: alt content til godkendelse i dette samarbejde (plan-opgaver + ekstra content)
   const xs = Object.entries(extras).filter(([, e]) => e.collab === c.key).map(([k, e]) => ({ key: k, text: e.title, kind: e.kind, extra: true }));
   const rItems = [...m.all.filter((x) => RKINDS.includes(x.kind) && !x.date && (revs[x.key] || up.files.some((f) => f.task === x.key))), ...xs];
-  const shared = rItems.filter((x) => (revs[x.key] || {}).client && (revs[x.key] || {}).clientCollab === c.key);
-  if (admin()) { const ap = apvs[c.key];
-    h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div class="stack" style="gap:2px"><span class="cap">Kun admin · kundelink</span><b>${ap ? 'Godkendelse med ' + esc(c.brand) + ' er åben' : 'Del content med ' + esc(c.brand)}</b>
-      <span class="muted" style="font-size:13px">${ap ? `${shared.length} content delt. Kunden ser kun det, du har sat “Del med kunden” på, og kan kommentere og godkende.` : 'Lav et link, som kun viser det content, du vælger at dele. Kunden kan kommentere og godkende.'}</span></div>
-      <span class="row" style="gap:8px">${ap ? `<button type="button" class="btn lime" data-copy="${esc(ap.url)}">Kopiér kundelink</button><a class="btn" href="${esc(ap.url)}" target="_blank" rel="noopener">Åbn</a><button type="button" class="ubtn" data-apvoff="${esc(c.key)}">Luk linket</button>` : `<button type="button" class="btn lime" data-apv="${esc(c.key)}">Lav kundelink</button>`}</span></div>
-      ${ap ? `<div class="row" style="gap:6px;align-items:center"><span class="muted" style="font-size:13px">Sprog på kundelinket:</span>${[['da', 'Dansk'], ['en', 'English']].map(([l, n]) => `<button type="button" class="pill ${(ap.lang || 'da') === l ? 'on' : ''}" data-apvlang="${esc(c.key)}|${l}">${n}</button>`).join('')}</div>` : ''}</section>`; }
   let contentCard = `<section class="card" id="s-content"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="stack" style="gap:4px"><span class="cap">Content til godkendelse</span><h2>Samlet overblik</h2></span><button type="button" class="btn" data-xnew="${esc(c.key)}">+ Nyt content</button></div>
     ${S.xnew === c.key ? `<form class="row xform" data-xform="${esc(c.key)}" style="gap:8px;flex-wrap:wrap"><input name="t" placeholder="Titel, fx “LinkedIn-opslag om lanceringen”" required maxlength="120" style="flex:2;min-width:220px"><select name="k">${['Reel', 'Karrusel', 'Stories', 'LinkedIn', 'Opslag'].map((k) => `<option>${k}</option>`).join('')}</select><button type="submit" class="btn lime">Opret</button><button type="button" class="ubtn" data-xnew="">Fortryd</button></form>` : ''}
     ${rItems.length ? `<div class="rlist">${rItems.map((x) => { const rv = revs[x.key] || {}, [lbl, on] = RS[rv.status] || RS.kladde, nc = (rv.comments || []).length, cs = rv.cstatus;
       return `<button type="button" class="rrow" data-jump="${esc(x.key)}"><span><b>${esc(x.text)}</b> <span class="muted">· ${esc(x.kind)}</span></span><span class="row" style="gap:6px">${nc ? `<span class="tag">${nc} kommentar${nc > 1 ? 'er' : ''}</span>` : ''}${rv.client && rv.clientCollab === c.key ? '<span class="tag">Delt</span>' : ''}${cs ? `<span class="tag ${cs.status === 'godkendt' ? 'on' : 'warn'}">Kunde: ${cs.status}</span>` : ''}<span class="tag ${on}">${lbl}</span></span></button>`; }).join('')}</div>` : '<p class="muted">Intet content endnu. Læg det ind under opgaverne nedenfor, eller tryk “+ Nyt content” for fx et LinkedIn-opslag eller en ekstra video.</p>'}
     ${xs.map((x) => `<div class="xitem"><div class="row" style="justify-content:space-between;gap:8px"><b>${esc(x.text)}</b>${admin() ? `<button type="button" class="ubtn" data-xdel="${esc(x.key)}">Slet</button>` : ''}</div>${content(x)}</div>`).join('')}</section>`;
   if (!admin() && !rItems.length && S.xnew !== c.key) contentCard = `<section class="card slimcard" id="s-content"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><span class="stack" style="gap:2px"><span class="cap">Content til godkendelse</span><span class="muted" style="font-size:14px">Intet endnu · læg det ind under opgaven</span></span><button type="button" class="ubtn" data-xnew="${esc(c.key)}">+ Ekstra content</button></div></section>`;
-  if (admin()) h += contentCard;
-  // Til Limestudio: karruseller, der venter på godkendelse
-  if (admin()) { const wait = m.all.filter((x) => (revs[x.key] || {}).status === 'afventer');
-    if (wait.length) h += `<section class="card warn"><h2>Venter på din godkendelse</h2>${wait.map((x) => check(x)).join('')}</section>`; }
+  // Admin: alt content ét sted – først det, der venter, så det hos creatoren. Det godkendte har sit eget afsnit
+  if (admin()) {
+    const items = [...m.all.filter((x) => reviewable(x) && hasReview(x)), ...xs], by = (...st) => items.filter((x) => st.includes(statusOf(x)));
+    const isOpen = (x) => { const o = (S.cOpen || {})[x.key]; return o === undefined ? statusOf(x) === 'afventer' || !!(S.rvOpen && S.rvOpen[x.key]) : o; };
+    const full = (x) => `<div class="cfull">${content(x)}${x.extra ? `<button type="button" class="ubtn cdel" data-xdel="${esc(x.key)}">Slet dette content</button>` : ''}</div>`;
+    const row = (x) => { const rv = revs[x.key] || {}, nc = (rv.comments || []).length, o = isOpen(x);
+      return `<div class="citem" id="ci-${esc(x.key)}"><button type="button" class="crow" data-ctog="${esc(x.key)}|${o ? 0 : 1}" aria-expanded="${o}"><span class="cth">${thumbs(x.key, 1).replace(/<span class="cmore">\+\d+<\/span>/, '')}</span><span class="tmain"><b>${esc(x.text)}</b><span>${[esc(x.kind), statusOf(x) === 'afventer' ? '' : ATXT[statusOf(x)], clientTxt(rv), nc ? `${nc} kommentar${nc > 1 ? 'er' : ''}` : ''].filter(Boolean).join(' · ')}</span></span><span class="go">${o ? 'Luk' : 'Åbn'}</span></button>${o ? full(x) : ''}</div>`; };
+    const okRow = (x) => { const rv = revs[x.key] || {}, o = isOpen(x), link = up.links[x.key], nc = (rv.comments || []).length;
+      return `<div class="citem okitem" id="ci-${esc(x.key)}"><div class="row" style="justify-content:space-between;align-items:baseline;gap:4px 12px"><b>${esc(x.text)}</b><span class="muted" style="font-size:13px">${link ? 'Slået op' : done.has(x.key) ? 'Markeret som lavet' : 'Klar til at blive slået op'}</span></div>
+        <span class="muted" style="font-size:13px">Godkendt ${dayOf(okAt(rv))}${rv.cstatus ? ` · ${clientTxt(rv)} ${dayOf(rv.cstatus.at)}` : ''}${nc ? ` · ${nc} kommentar${nc > 1 ? 'er' : ''}` : ''}</span>
+        ${o ? '' : `${filesOf(x.key).length || (rv.drive || []).length ? `<button type="button" class="cstrip" data-ctog="${esc(x.key)}|1" aria-label="Åbn ${esc(x.text)}">${thumbs(x.key, 6)}</button>` : ''}${rv.caption ? `<p class="ccap">${esc(rv.caption)}</p>` : ''}`}
+        <span class="acts"><button type="button" class="ubtn" data-ctog="${esc(x.key)}|${o ? 0 : 1}">${o ? 'Luk' : 'Se det hele'}</button>${rv.caption ? `<button type="button" class="ubtn" data-copytxt="${esc(x.key)}">Kopiér tekst</button>` : ''}${link ? `<a class="ubtn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Se opslaget</a>` : ''}</span>${o ? full(x) : ''}</div>`; };
+    const wait = by('afventer'), work = by('kladde', 'rettelser'), ok = by('godkendt').sort((a, b) => String(okAt(revs[b.key])).localeCompare(String(okAt(revs[a.key]))));
+    const form = (contentCard.match(/<form class="row xform"[\s\S]*?<\/form>/) || [''])[0];
+    h += `<section class="card" id="s-content"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h2>Content</h2>${form ? '' : `<button type="button" class="ubtn" data-xnew="${esc(c.key)}">+ Nyt content</button>`}</div>${form}
+      ${wait.length ? `<div class="cgroup"><span class="cap">Venter på din godkendelse</span>${wait.map(row).join('')}</div>` : ''}
+      ${work.length ? `<div class="cgroup"><span class="cap">Hos creatoren</span>${work.map(row).join('')}</div>` : ''}
+      ${wait.length || work.length ? '' : `<p class="muted" style="font-size:14px">${ok.length ? 'Intet venter på dig lige nu.' : 'Intet content endnu. Det dukker op her, når creatoren lægger det ind.'}</p>`}</section>`;
+    if (ok.length) h += `<section class="card" id="s-ok"><h2>Godkendt content <span class="muted">(${ok.length})</span></h2>${ok.map(okRow).join('')}</section>`;
+  }
   // 1. Det skal du lave
   h += m.late.map((r) => `<section class="card warn"><h2>Mangler fra ${monthName(r.ym).toLowerCase()}</h2>${r.items.filter((x) => !done.has(x.key)).map(check).join('')}</section>`).join('');
   if (!m.all.length) h += `<section class="card now" id="s-now"><span class="cap">1 · Det skal du lave</span><h2>Afventer aftale</h2><p class="muted">${esc(c.pending || 'Indholdet er ikke aftalt endnu.')}</p></section>`;
@@ -383,11 +420,12 @@ function planView(v, d) {
   v.innerHTML = jumpify(h);
 }
 // Genvejsbjælke øverst i et samarbejde: hop direkte til afsnittene i stedet for at scrolle (vigtigst på mobil)
-const JUMPS = [['s-now', 'Opgaver'], ['s-offer', 'Tilbud'], ['s-brief', 'Brief'], ['svar', 'Dit svar'], ['s-content', 'Content'], ['s-husk', 'Husk'], ['s-pay', 'Honorar'], ['s-docs', 'Aftaler'], ['s-plan', 'Hele planen'], ['s-about', 'Om brandet']];
+const JUMPS = [['s-now', 'Opgaver'], ['s-offer', 'Tilbud'], ['s-brief', 'Brief'], ['svar', 'Dit svar'], ['s-content', 'Content'], ['s-ok', 'Godkendt'], ['s-husk', 'Husk'], ['s-pay', 'Honorar'], ['s-docs', 'Aftaler'], ['s-plan', 'Hele planen'], ['s-about', 'Om brandet']];
 function jumpify(h) {
   const got = JUMPS.filter(([id]) => h.includes(`id="${id}"`));
   return h.replace('%%JUMP%%', got.length > 1 ? `<nav class="jump" aria-label="Gå til">${got.map(([id, l]) => `<button type="button" class="pill" data-goto="${id}">${l}</button>`).join('')}</nav>` : '');
 }
+const toContent = (k) => { const el = document.getElementById('ci-' + k) || document.getElementById('rv-' + k); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 const gotoEl = (id) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
 /* ---------------- opret og ret samarbejder (kun admin) ---------------- */
@@ -984,7 +1022,10 @@ document.addEventListener('click', async (e) => {
     if (S.pv[k] && (rv.format || '') === f) return; S.pv[k] = true;
     try { S.rev[S.cur] = await api('/files/' + encodeURIComponent(S.cur) + '/review/' + encodeURIComponent(k), { method: 'POST', body: { action: 'format', format: f, collab: curCollab() } }); } catch (err) { toast(err.message); }
     return show(); }
-  if (ds.rvopen) { S.rvOpen = S.rvOpen || {}; S.rvOpen[ds.rvopen] = true; return show(); }
+  if (ds.rvopen) { S.rvOpen = S.rvOpen || {}; S.rvOpen[ds.rvopen] = true; await show(); if (admin()) toContent(ds.rvopen); return; }
+  if (ds.ctog) { const [k, on] = ds.ctog.split('|'); S.cOpen = { ...(S.cOpen || {}), [k]: on === '1' }; await show(); if (on !== '1') { const el = document.getElementById('ci-' + k); if (el && el.getBoundingClientRect().top < 0) toContent(k); } return; }
+  if (ds.copen) { S.cOpen = { ...(S.cOpen || {}), [ds.copen]: true }; await show(); return toContent(ds.copen); }
+  if (ds.okall) { S.okAll = !S.okAll; return show(); }
   if (ds.pv) { S.pv[ds.pv] = false; return show(); }
   if (ds.gen) { const [k, f] = ds.gen.split('|'); const box = t.closest('.rev'), cap = box && box.querySelector('textarea:not([data-comtxt]):not([data-gtxt])');
     t.disabled = true; t.textContent = 'Genererer …'; S.pv = S.pv || {};
@@ -1026,8 +1067,8 @@ document.addEventListener('click', async (e) => {
   if (ds.nseen) { try { await api('/files/' + encodeURIComponent(S.cur) + '/notifs/seen', { method: 'POST', body: {} }); (S.notif[S.cur] || []).forEach((n) => { n.unread = false; }); loadNotifCount(); } catch (err) { toast(err.message); } return show(); }
   if (ds.nopen) { const [ck, task] = ds.nopen.split('|'); const pl = S.data[S.cur] && S.data[S.cur].plan, i = pl ? pl.collabs.findIndex((x) => x.key === ck) : -1;
     if (i < 0) return toast('Samarbejdet findes ikke længere');
-    S.collab = i; if (S.tab !== 'plan') { S.tab = 'plan'; renderChrome(); } await show();
-    setTimeout(() => { const el = document.getElementById('rv-' + task); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 300); return; }
+    S.collab = i; if (admin()) S.cOpen = { ...(S.cOpen || {}), [task]: true }; if (S.tab !== 'plan') { S.tab = 'plan'; renderChrome(); } await show();
+    setTimeout(() => toContent(task), 300); return; }
   if (ds.copytxt) { navigator.clipboard.writeText(((S.rev[S.cur] || {})[ds.copytxt] || {}).caption || '').then(() => toast('Teksten er kopieret')); return; }
   if (ds.link) { const cur = (S.up[S.cur] && S.up[S.cur].links[ds.link]) || ''; const u = prompt('Indsæt linket til opslaget (fx fra Instagram):', cur); if (!u) return;
     try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/link/' + encodeURIComponent(ds.link), { method: 'POST', body: { url: u } }); S.up[S.cur].links = r.links; S.data[S.cur].done = r.done; toast('Link gemt – opgaven er krydset af'); } catch (err) { toast(err.message); } return show(); }
@@ -1124,8 +1165,8 @@ document.addEventListener('change', async (e) => { const sh = e.target.closest &
 document.addEventListener('submit', async (e) => {
   const xf = e.target.closest('form[data-xform]');
   if (xf) { e.preventDefault(); const fd = new FormData(xf);
-    try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/extra', { method: 'POST', body: { collab: xf.dataset.xform, title: fd.get('t'), kind: fd.get('k') } }); S.rvx[S.cur] = r.extras; S.xnew = null; toast('Oprettet – læg billeder/video og tekst ind'); await show();
-      setTimeout(() => { const el = document.getElementById('rv-' + r.key); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 200); } catch (err) { toast(err.message); }
+    try { const r = await api('/files/' + encodeURIComponent(S.cur) + '/extra', { method: 'POST', body: { collab: xf.dataset.xform, title: fd.get('t'), kind: fd.get('k') } }); S.rvx[S.cur] = r.extras; S.xnew = null; S.cOpen = { ...(S.cOpen || {}), [r.key]: true }; toast('Oprettet – læg billeder/video og tekst ind'); await show();
+      setTimeout(() => toContent(r.key), 200); } catch (err) { toast(err.message); }
     return; }
   const wf = e.target.closest('form[data-wishform]');
   if (wf) { e.preventDefault(); const btn = wf.querySelector('button[type=submit]'); btn.disabled = true;
