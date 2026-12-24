@@ -64,6 +64,9 @@ export class Store extends DurableObject {
       due TEXT, note TEXT, reply TEXT, priority INTEGER DEFAULT 0, source TEXT, created_by TEXT, created TEXT, updated TEXT, log TEXT DEFAULT '[]')`);
     // Kontaktsektion pr. brand (kun Limestudio): navn, titel, telefoner, mail, adresse, web, Instagram
     try { this.sql.exec("ALTER TABLE wishes ADD COLUMN details TEXT DEFAULT '{}'"); } catch (_) { /* findes allerede */ }
+    // Samarbejder, som admin selv opretter (kind 'own'), og rettelser til samarbejderne i plans.js (kind 'edit', kun de felter der er ændret)
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS collabs (
+      profile TEXT, key TEXT, kind TEXT, data TEXT, created TEXT, updated TEXT, deleted INTEGER DEFAULT 0, PRIMARY KEY (profile, key))`);
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b.map((v) => (v === undefined ? null : v))).toArray(); }
 
@@ -225,6 +228,17 @@ export class Store extends DurableObject {
     return this.getWish(w.id);
   }
   deleteWish(id) { this.q('DELETE FROM wishes WHERE id = ?', id); }
+
+  // ---- samarbejder oprettet/rettet i portalen
+  listCollabs(profile) { return this.q('SELECT key, kind, data FROM collabs WHERE profile = ? AND deleted = 0 ORDER BY created, key', profile).map((r) => ({ ...r, data: JSON.parse(r.data) })); }
+  collabProfiles() { return this.q("SELECT DISTINCT profile FROM collabs WHERE kind = 'own' AND deleted = 0").map((r) => r.profile); }
+  saveCollab(profile, key, kind, data) {
+    const now = new Date().toISOString();
+    this.q(`INSERT INTO collabs (profile, key, kind, data, created, updated) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(profile, key) DO UPDATE SET data = excluded.data, updated = excluded.updated`, profile, key, kind, JSON.stringify(data), now, now);
+  }
+  // Slettes ikke rigtigt, kun skjult for alle, så content og svar kan findes igen
+  hideCollab(profile, key) { this.q("UPDATE collabs SET deleted = 1, updated = ? WHERE profile = ? AND key = ? AND kind = 'own'", new Date().toISOString(), profile, key); }
 
   openShare(token) {
     const s = this.q('SELECT * FROM shares WHERE token = ?', token)[0];
@@ -484,7 +498,7 @@ async function netlifySignups(env) {
 /* ------------------------------------------------------------------ */
 async function planDone(b, db, id, env, isAdmin, who) {
   const key = String(b.key || '');
-  if (!PLANS[id] || !/^[a-z0-9-]{3,40}$/.test(key)) return json({ error: 'Ugyldig' }, 400);
+  if (!/^[a-z0-9-]{3,40}$/.test(key) || !(await planSource(db, id))) return json({ error: 'Ugyldig' }, 400);
   const was = ((await db.getMeta('done:' + id)) || []).includes(key);
   const done = await db.setDone(id, key, !!b.done);
   // Den anden part får besked, når en opgave bliver krydset af (Sara 19-12-2026)
@@ -499,8 +513,21 @@ async function planDone(b, db, id, env, isAdmin, who) {
 const collabKey = (c) => String(c.brand || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + (c.from || '');
 // Sara 16-12-2026: Valais-turen (11.–15. marts 2027) skal kunne ses af Sarah
 const ONCE_VIS = [{ id: '40831955249751371', key: 'valais-2027-03-11', flag: 'once:vis:valais-2027-03-11' }];
+// Hver opgave og milepæl har en fast nøgle, så flueben, filer og svar bliver hængende, når planen rettes.
+// Samarbejder i plans.js bruger de oprindelige nøgler ("YYYY-MM-i" og "ms-YYYY-MM-DD"); nye opgaver får en tilfældig.
+const withKeys = (c) => ({ ...c, rules: c.rules || [],
+  months: (c.months || []).map((m) => ({ ...m, tasks: m.tasks || [], keys: (m.tasks || []).map((_, i) => (m.keys && m.keys[i]) || `${m.month}-${i}`) })),
+  milestones: (c.milestones || []).map((x) => ({ ...x, key: x.key || 'ms-' + x.date })) });
+// Alle samarbejder på en profil: plans.js med admins rettelser oveni + dem, admin selv har oprettet
+async function planSource(db, id) {
+  const base = PLANS[id], rows = await db.listCollabs(id);
+  const own = rows.filter((r) => r.kind === 'own');
+  if (!base && !own.length) return null;
+  const fixed = ((base && base.collabs) || []).map((c) => { const key = collabKey(c), e = rows.find((r) => r.kind === 'edit' && r.key === key); return withKeys({ ...c, ...(e ? e.data : {}), key }); });
+  return { ...(base || {}), collabs: [...fixed, ...own.map((r) => withKeys({ ...r.data, key: r.key, own: true }))] };
+}
 async function planFor(db, id, isAdmin) {
-  const p = PLANS[id];
+  const p = await planSource(db, id);
   if (!p) return null;
   const vis = (await db.getMeta('vis:' + id)) || {};
   // Engangs-synliggørelse, som Sara selv har bedt om (kan slås fra igen bagefter med admin-knappen)
@@ -508,8 +535,86 @@ async function planFor(db, id, isAdmin) {
     if (await db.getMeta(o.flag)) continue;
     vis[o.key] = true; await db.setMeta('vis:' + id, vis); await db.setMeta(o.flag, true);
   }
-  const collabs = (p.collabs || []).map((c) => { const k = collabKey(c); return { ...c, key: k, visible: k in vis ? !!vis[k] : c.creator === true }; });
+  const collabs = p.collabs.map((c) => ({ ...c, visible: c.key in vis ? !!vis[c.key] : c.creator === true }));
   return { ...p, collabs: isAdmin ? collabs : collabs.filter((c) => c.visible) };
+}
+
+/* Admin opretter og retter selv samarbejder (Sara 24-12-2026) --------- */
+const MAX_COVER = 900000; // tegn i data-URL'en; browseren skalerer billedet ned før upload
+const htmlEsc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const ruleText = (r) => un(String(r).replace(/<[^>]+>/g, ''));
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
+const adText = (brand) => ['REKLAME FOR ' + brand.toUpperCase(), 'ANNONCE FOR ' + brand.toUpperCase()];
+const arr = (v, n) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === 'object').slice(0, n);
+// Laver formularens indhold om til et samarbejde. cur = samarbejdet, som det ser ud nu (null ved nyt)
+function cleanCollab(b, cur) {
+  const old = cur || { rules: [], months: [], milestones: [] };
+  const bad = (m) => { throw Object.assign(new Error(m), { status: 400 }); };
+  const brand = cut(b.brand, 80), from = String(b.from || ''), to = String(b.to || '');
+  if (!brand) bad('Skriv hvilket brand det er');
+  if (!isDate(from) || !isDate(to)) bad('Vælg start- og slutdato');
+  if (to < from) bad('Slutdatoen skal ligge efter startdatoen');
+  // Kun nøgler, samarbejdet allerede har, må genbruges
+  const known = new Set([...old.months.flatMap((m) => m.keys), ...old.milestones.map((x) => x.key)]);
+  const keyOf = (k) => (known.has(k) ? k : 't-' + randomToken(14));
+  const out = { brand, from, to, title: cut(b.title, 160), summary: cut(b.summary, 2000), deliver: cut(b.deliver, 200), tag: cut(b.tag, 80) };
+  if (out.tag && !/^[@#]/.test(out.tag)) out.tag = '@' + out.tag;
+  if (b.cover === null) out.cover = '';
+  else if (b.cover !== undefined) {
+    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(b.cover) || b.cover.length > MAX_COVER) bad('Billedet kunne ikke bruges. Prøv et andet.');
+    out.cover = b.cover;
+  }
+  if (!b.ad) out.disclosure = out.disclosureAlt = '';
+  else if (!old.disclosure || old.disclosure === adText(old.brand)[0]) [out.disclosure, out.disclosureAlt] = adText(brand);
+  // Uændrede linjer beholder deres formatering (fed skrift i de oprindelige aftaler)
+  out.rules = (Array.isArray(b.rules) ? b.rules : []).map((r) => cut(r, 600)).filter(Boolean).slice(0, 40)
+    .map((r) => old.rules.find((o) => ruleText(o).trim() === r) || htmlEsc(r));
+  const op = old.pay, steps = arr(b.steps, 20).map((x) => ({ when: cut(x.when, 80), text: cut(x.text, 300) })).filter((x) => x.when || x.text);
+  const amount = cut(b.amount, 80), note = cut(b.note, 600);
+  out.pay = amount || note || steps.length || (op && (op.rows || []).length) ? { ...(op || {}), amount, note, steps } : null;
+  out.milestones = arr(b.milestones, 60).map((x) => ({ date: String(x.date || ''), text: cut(x.text, 200), key: keyOf(x.key) })).filter((x) => x.text || x.date);
+  if (out.milestones.some((x) => !x.text || !isDate(x.date))) bad('Alle datoer skal have både en dato og en tekst');
+  out.milestones.sort((x, y) => x.date.localeCompare(y.date));
+  out.months = [];
+  for (const m of arr(b.months, 60)) {
+    const month = String(m.month || '');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || out.months.some((x) => x.month === month)) bad('Ugyldig måned');
+    const tasks = arr(m.tasks, 60).map((t) => ({ text: cut(t.text, 200), key: keyOf(t.key) })).filter((t) => t.text);
+    const theme = cut(m.theme, 120), desc = cut(m.desc, 600);
+    if (tasks.length || theme || desc) out.months.push({ month, theme, desc, tasks: tasks.map((t) => t.text), keys: tasks.map((t) => t.key) });
+  }
+  out.months.sort((x, y) => x.month.localeCompare(y.month));
+  return out;
+}
+const slug = (t) => String(t).toLowerCase().replace(/æ/g, 'ae').replace(/ø/g, 'oe').replace(/å/g, 'aa').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+// Sammenligning uden hensyn til tomme felter og rækkefølge af egenskaber, så kun reelle ændringer gemmes
+const norm = (v) => JSON.stringify(v ?? '', (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().filter((k) => x[k] !== undefined && x[k] !== '' && !(Array.isArray(x[k]) && !x[k].length)).map((k) => [k, x[k]])) : x));
+async function collabsApi(db, env, method, id, key, body) {
+  if (!(await db.listProfiles()).some((p) => p.id === id)) return json({ error: 'Ukendt profil' }, 404);
+  const src = await planSource(db, id), cur = key ? ((src && src.collabs) || []).find((c) => c.key === key) : null;
+  if (key && !cur) return json({ error: 'Samarbejdet findes ikke længere' }, 404);
+  if (method === 'DELETE' && cur) {
+    if (!cur.own) return json({ error: 'Dette samarbejde kan ikke slettes her. Skjul det for creatoren i stedet.' }, 400);
+    await db.hideCollab(id, key);
+    return json({ ok: true, plan: await planFor(db, id, true) });
+  }
+  if (method !== 'POST') return json({ error: 'Ukendt' }, 404);
+  let next; try { next = cleanCollab(body || {}, cur); } catch (e) { if (!e.status) throw e; return json({ error: e.message }, e.status); }
+  if (!cur) {
+    // Altid skjult for creatoren, indtil admin selv slår synlighed til
+    const k = `${slug(next.brand) || 'samarbejde'}-${next.from}-${randomToken(4)}`;
+    await db.saveCollab(id, k, 'own', next);
+    return json({ ok: true, key: k, plan: await planFor(db, id, true) });
+  }
+  const now = { ...cur, milestones: [...cur.milestones].sort((x, y) => x.date.localeCompare(y.date)), months: [...cur.months].sort((x, y) => x.month.localeCompare(y.month)) };
+  const changed = Object.keys(next).filter((f) => norm(next[f]) !== norm(now[f]));
+  if (!changed.length) return json({ ok: true, key, same: true, plan: await planFor(db, id, true) });
+  const row = (await db.listCollabs(id)).find((r) => r.key === key && r.kind === (cur.own ? 'own' : 'edit'));
+  await db.saveCollab(id, key, cur.own ? 'own' : 'edit', { ...(row ? row.data : {}), ...Object.fromEntries(changed.map((f) => [f, next[f]])) });
+  const plan = await planFor(db, id, true);
+  if (plan.collabs.find((c) => c.key === key).visible) await notify(db, id, { merge: true, kind: 'samarbejde-rettet', collab: key, brand: next.brand, who: 'Limestudio', to: ['creator'],
+    text: `Limestudio har opdateret samarbejdet med ${next.brand}` }, env);
+  return json({ ok: true, key, plan });
 }
 /* Brand-ønsker ------------------------------------------------------ */
 const WISH_STATUS = ['ny', 'kontaktet', 'dialog', 'aftale', 'afvist'];
@@ -766,7 +871,7 @@ function reviewItemInfo(plan, extras, collabKey, task) {
   for (const c of plan.collabs || []) {
     if (collabKey && c.key !== collabKey) continue;
     for (const m of c.months || []) {
-      const i = (m.tasks || []).findIndex((_, j) => `${m.month}-${j}` === task);
+      const i = (m.keys || []).indexOf(task);
       if (i >= 0) { const t = m.tasks[i]; return { title: t, kind: /karrusel/i.test(t) ? 'Karrusel' : /reel|video|tiktok/i.test(t) ? 'Reel' : /stor(y|ies)/i.test(t) ? 'Stories' : /linkedin/i.test(t) ? 'LinkedIn' : 'Opslag', collab: c.key }; }
     }
   }
@@ -778,7 +883,7 @@ function reviewItemInfo(plan, extras, collabKey, task) {
 async function notify(db, id, n, env) {
   const all = (await db.getMeta('notif:' + id)) || [];
   const text = String(n.text || '').slice(0, 300), now = Date.now(), last = all[0];
-  if (n.merge && last && last.kind === n.kind && last.task === n.task && last.who === n.who && String(last.to) === String(n.to || []) && !(last.seen || []).length && now - Date.parse(last.at) < 15 * 60000) {
+  if (n.merge && last && last.kind === n.kind && last.task === n.task && last.collab === n.collab && last.who === n.who && String(last.to) === String(n.to || []) && !(last.seen || []).length && now - Date.parse(last.at) < 15 * 60000) {
     Object.assign(last, { at: new Date().toISOString(), text });
     await db.setMeta('notif:' + id, all);
     return;
@@ -795,7 +900,7 @@ const whoOf = (isAdmin, session) => (isAdmin ? 'Limestudio' : (session.user.name
 async function taskInfo(db, id, task) {
   const plan = await planFor(db, id, true);
   if (!plan) return { title: 'Opgave', collab: '', brand: '' };
-  for (const c of plan.collabs || []) { const m = (c.milestones || []).find((x) => 'ms-' + x.date === task); if (m) return { title: m.text, collab: c.key, brand: c.brand || '' }; }
+  for (const c of plan.collabs || []) { const m = (c.milestones || []).find((x) => x.key === task); if (m) return { title: m.text, collab: c.key, brand: c.brand || '' }; }
   const info = reviewItemInfo(plan, (await db.getMeta('rvx:' + id)) || {}, null, task);
   const c = (plan.collabs || []).find((x) => x.key === info.collab);
   return { title: info.title, collab: info.collab, brand: (c && c.brand) || '' };
@@ -936,7 +1041,7 @@ async function publicApv(request, env, url) {
   const m = url.pathname.match(/^\/api\/public\/apv\/([a-z0-9]{12,40})(\/.*)?$/);
   if (!m) return json({ error: 'Ikke fundet' }, 404);
   const db = store(env), a = await db.getMeta('apv:' + m[1]);
-  if (!a || a.off || !PLANS[a.id] || !env.FILES) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio. / This link is no longer active. Please contact Limestudio.' }, 404);
+  if (!a || a.off || !env.FILES || !(await planSource(db, a.id))) return json({ error: 'Linket er ikke aktivt længere. Kontakt Limestudio. / This link is no longer active. Please contact Limestudio.' }, 404);
   const EN = a.lang === 'en', T = (da, en) => (EN ? en : da);
   const id = a.id, rest = m[2] || '/', method = request.method;
   const plan = await planFor(db, id, true), c = (plan.collabs || []).find((x) => x.key === a.collab);
@@ -985,9 +1090,9 @@ async function filesApi(request, env, url, session) {
   const id = decodeURIComponent(m[1]), rest = m[2] || '/';
   const isAdmin = session.role === 'admin';
   if (!isAdmin && !(session.user.profiles.includes(id) && session.user.sections.includes('plan'))) return json({ error: 'Ikke tilladt' }, 403);
-  if (!PLANS[id]) return json({ error: 'Ukendt profil' }, 404);
+  const db = store(env), method = request.method, source = await planSource(db, id);
+  if (!source) return json({ error: 'Ukendt profil' }, 404);
   if (!env.FILES) return json({ error: 'Fil-lageret er ikke sat op endnu' }, 503);
-  const db = store(env), method = request.method;
   const taskOk = (k) => /^[a-z0-9-]{3,40}$/.test(k);
   const stream = (obj, name, inline) => {
     if (!obj) return new Response('Ikke fundet', { status: 404 });
@@ -1010,7 +1115,7 @@ async function filesApi(request, env, url, session) {
   }
   if (rest === '/signatures' && method === 'GET') {
     const out = {};
-    for (const d of (PLANS[id].collabs || []).flatMap((c) => c.docs || []).filter((d) => d.sign)) {
+    for (const d of source.collabs.flatMap((c) => c.docs || []).filter((d) => d.sign)) {
       // Engangsoprydning (7. dec. 2026): fjern Saras testunderskrift "Test test"
       if (!(await db.getMeta(`cleanup:testsig1:${id}:${d.file}`))) {
         const all = (await db.getMeta(`sig:${id}:${d.file}`)) || [], keep = all.filter((x) => !/^test\s+test$/i.test(x.name || ''));
@@ -1309,7 +1414,7 @@ async function adminApi(request, env, url) {
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]), env, true, 'Limestudio');
   if (path === '/notifs' && method === 'GET') {
     const out = {}; let total = 0;
-    for (const id of Object.keys(PLANS)) { const n = notifsFor((await db.getMeta('notif:' + id)) || [], 'admin', new Set()).filter((x) => !(x.seen || []).includes('admin')).length; out[id] = n; total += n; }
+    for (const id of new Set([...Object.keys(PLANS), ...(await db.collabProfiles())])) { const n = notifsFor((await db.getMeta('notif:' + id)) || [], 'admin', new Set()).filter((x) => !(x.seen || []).includes('admin')).length; out[id] = n; total += n; }
     return json({ total, profiles: out });
   }
   if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'leads', 'signups', 'dashboard', 'strategy', 'profile', 'plan', 'kit', 'share', 'users'] });
@@ -1360,14 +1465,15 @@ async function adminApi(request, env, url) {
   if (path === '/profiles' && method === 'GET') return json(await db.listProfiles());
   if ((m = path.match(/^\/plan-visible\/([^/]+)$/)) && method === 'POST') {
     const id = decodeURIComponent(m[1]);
-    if (!PLANS[id] || !(PLANS[id].collabs || []).some((c) => collabKey(c) === body.key)) return json({ error: 'Ukendt samarbejde' }, 400);
+    const src = await planSource(db, id), vc = src && src.collabs.find((c) => c.key === body.key);
+    if (!vc) return json({ error: 'Ukendt samarbejde' }, 400);
     const vis = (await db.getMeta('vis:' + id)) || {}; const was = !!vis[body.key]; vis[body.key] = !!body.on; await db.setMeta('vis:' + id, vis);
     // Creatoren får besked, når Sara selv gør et samarbejde synligt
-    const vc = (PLANS[id].collabs || []).find((c) => collabKey(c) === body.key);
     if (body.on && !was) await notify(db, id, { kind: 'nyt-samarbejde', collab: body.key, brand: vc.brand || '', who: 'Limestudio', to: ['creator'],
       text: `Nyt samarbejde i portalen: ${vc.brand || ''}${vc.title ? ' – ' + vc.title : ''}` }, env);
     return json({ ok: true, plan: await planFor(db, id, true) });
   }
+  if ((m = path.match(/^\/collabs\/([^/]+)(?:\/([^/]+))?$/))) return collabsApi(db, env, method, decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null, body);
   if ((m = path.match(/^\/profiles\/([^/]+)$/))) {
     if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = await planFor(db, id, true); d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }
     if (method === 'PATCH') { await db.updateProfile(decodeURIComponent(m[1]), body); return json({ ok: true }); }

@@ -439,3 +439,22 @@ html.in-hos .psync{display:inline-flex;align-items:center;gap:12px;margin-left:a
 .apv-side form .row .btn{flex:1 1 auto}
 
 .ptr{position:fixed;top:0;left:0;right:0;height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#f4f4f1;color:#555;font-size:13px;letter-spacing:.02em;z-index:30;opacity:0;transition:height .15s,opacity .15s;padding-top:env(safe-area-inset-top)}
+
+/* opret og ret samarbejder (24-12-2026) */
+.cform .cfs{display:flex;flex-direction:column;gap:18px;padding-top:22px;border-top:1px solid var(--line)}
+.cform .field input,.cform .field textarea,.cform .cfr input,.cform details input{width:100%;min-width:0;border:0;border-bottom:1px solid #d8d8d8;padding:8px 0;min-height:44px;background:none;outline:none;font-size:16px;border-radius:0}
+.cform .field textarea{resize:vertical}
+.cform .field input:focus,.cform .field textarea:focus,.cform .cfr input:focus,.cform details input:focus{border-bottom-color:#000}
+.cform input[type=checkbox]{width:18px;height:18px;margin-top:2px;accent-color:#2f6b00;flex:none}
+.cfcover{width:128px;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:var(--soft)}
+.cform .btn.cfpick{position:relative;cursor:pointer;border-color:#d8d8d8}
+.cfpick:focus-within{outline:2px solid #000;outline-offset:2px}
+.cfm{display:flex;flex-direction:column;gap:6px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.cfm>b{font-weight:500}
+.cfr{display:flex;gap:14px;align-items:center}
+.cfr [data-a]{flex:0 0 150px}
+.cfr .ux{flex:none;width:44px;height:44px;font-size:20px;color:var(--mid)}
+.cfadd{gap:4px 14px;font-size:13px}
+.cform .ulink{min-height:44px}.cform .cfs>.ulink{align-self:flex-start}
+.cform .ulink.lred{color:#c2410c}
+@media (max-width:640px){.cfr:has([data-a]){flex-wrap:wrap;gap:0 10px}.cfr [data-a]{flex:1 1 auto}.cfr [data-a]~.ux{order:1}.cfr [data-b]{order:2;flex:1 1 100%}}
