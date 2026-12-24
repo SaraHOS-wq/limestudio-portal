@@ -859,12 +859,16 @@ async function pushNotif(env, db, id, n) {
   if (!targets.length) return;
   const v = await vapidKeys(db);
   const payload = { title: n.brand ? `${n.brand} · Limestudio` : 'Limestudio', body: n.text || n.title || 'Der er nyt i portalen', tag: n.id, url: '/?n=' + encodeURIComponent(id) };
-  const gone = new Set();
+  const gone = new Set(), log = [];
   await Promise.allSettled(targets.map(async (s) => {
-    const r = await webPush(v, s.sub, payload);
-    if (r.status === 404 || r.status === 410) gone.add(s.sub.endpoint);
-    else if (!r.ok) console.error('push', r.status, (await r.text()).slice(0, 200));
+    let st = 0, err = '';
+    try { const r = await webPush(v, s.sub, payload); st = r.status; if (!r.ok) err = (await r.text()).slice(0, 160); }
+    catch (e) { err = String(e && e.message || e).slice(0, 160); }
+    if (st === 404 || st === 410) gone.add(s.sub.endpoint);
+    log.push({ at: new Date().toISOString(), role: s.role, who: s.who, host: new URL(s.sub.endpoint).host, status: st, err, kind: n.kind });
   }));
+  // De seneste push-forsøg gemmes, så Limestudio kan se om beskederne når frem
+  await db.setMeta('pushlog', [...log, ...((await db.getMeta('pushlog')) || [])].slice(0, 30));
   if (gone.size) await db.setMeta('pushsubs', ((await db.getMeta('pushsubs')) || []).filter((s) => !gone.has(s.sub.endpoint)));
 }
 async function pushApi(request, env, url, session) {
@@ -875,7 +879,7 @@ async function pushApi(request, env, url, session) {
   if (p === '/status' && method === 'GET') {
     if (!isAdmin) return json({ error: 'Kun Limestudio' }, 403);
     const subs = (await db.getMeta('pushsubs')) || [];
-    return json({ admin: subs.filter((x) => x.role === 'admin').length, creator: subs.filter((x) => x.role === 'creator').map((x) => x.who).filter((w, i, a) => a.indexOf(w) === i), creatorN: subs.filter((x) => x.role === 'creator').length });
+    return json({ log: ((await db.getMeta('pushlog')) || []).slice(0, 15), admin: subs.filter((x) => x.role === 'admin').length, creator: subs.filter((x) => x.role === 'creator').map((x) => x.who).filter((w, i, a) => a.indexOf(w) === i), creatorN: subs.filter((x) => x.role === 'creator').length });
   }
   if (method !== 'POST') return json({ error: 'Ukendt' }, 404);
   const b = await request.json().catch(() => ({}));
@@ -1308,9 +1312,16 @@ async function adminApi(request, env, url) {
   let m;
   if ((m = path.match(/^\/plan\/([^/]+)\/done$/)) && method === 'POST') return planDone(body, db, decodeURIComponent(m[1]), env, true, 'Limestudio');
   if (path === '/notifs' && method === 'GET') {
-    const out = {}; let total = 0;
-    for (const id of Object.keys(PLANS)) { const n = notifsFor((await db.getMeta('notif:' + id)) || [], 'admin', new Set()).filter((x) => !(x.seen || []).includes('admin')).length; out[id] = n; total += n; }
-    return json({ total, profiles: out });
+    const out = {}; let total = 0; const items = [];
+    const names = Object.fromEntries((await db.listProfiles()).map((p) => [p.id, p.display_name || p.name || p.username]));
+    for (const id of Object.keys(PLANS)) {
+      const mine = notifsFor((await db.getMeta('notif:' + id)) || [], 'admin', new Set()), unread = mine.filter((x) => !(x.seen || []).includes('admin'));
+      out[id] = unread.length; total += unread.length;
+      // ?items=1: de seneste notifikationer til HOS Studios "I dag" (ulæste først)
+      if (url.searchParams.has('items')) for (const x of mine.slice(0, 30)) items.push({ id: x.id, profile: id, profileName: names[id] || '', at: x.at, kind: x.kind, brand: x.brand || '', text: x.text || x.title || '', collab: x.collab || '', task: x.task || '', unread: !(x.seen || []).includes('admin') });
+    }
+    items.sort((a, b) => (b.unread - a.unread) || String(b.at).localeCompare(String(a.at)));
+    return json({ total, profiles: out, ...(url.searchParams.has('items') ? { items: items.slice(0, 30) } : {}) });
   }
   if (path === '/me') return json({ role: 'admin', name: 'Admin', sections: ['overview', 'leads', 'signups', 'dashboard', 'strategy', 'profile', 'plan', 'kit', 'share', 'users'] });
   // Brugere (fx Sarah): admin bestemmer, hvilke profiler og dele de kan se

@@ -796,7 +796,7 @@ async function pushOff() {
   S.push.sub = null; toast('Notifikationer er slået fra på denne enhed'); show();
 }
 function pushBox() {
-  const st = admin() && S.pushStatus ? `<p class="muted" style="font-size:12px;margin:0">Telefoner/computere med notifikationer: Limestudio ${S.pushStatus.admin} · creator ${S.pushStatus.creatorN}${S.pushStatus.creator.length ? ' (' + S.pushStatus.creator.map(esc).join(', ') + ')' : ''}</p>` : '';
+  const st = admin() && S.pushStatus ? `<p class="muted" style="font-size:12px;margin:0">Telefoner/computere med notifikationer: Limestudio ${S.pushStatus.admin} · creator ${S.pushStatus.creatorN}${S.pushStatus.creator.length ? ' (' + S.pushStatus.creator.map(esc).join(', ') + ')' : ''}${(S.pushStatus.log || []).length ? `<br>Seneste push: ${S.pushStatus.log.slice(0, 4).map((l) => `${new Date(l.at).toLocaleString("da-DK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} til ${esc(l.who || l.role)} ${l.status >= 200 && l.status < 300 ? '✓' : '✗ ' + (l.status || '') + ' ' + esc(l.err || '')}`).join(' · ')}` : ''}</p>` : '';
   return st + pushBox1();
 }
 function pushBox1() {
@@ -816,6 +816,8 @@ async function loadNotifCount() {
     else if (S.me.sections.includes('plan')) { let t = 0; for (const p of S.profiles) { try { t += (await api('/files/' + encodeURIComponent(p.id) + '/notifs')).filter((n) => n.unread).length; } catch (_) {} } S.ncount = t; }
   } catch (_) { S.ncount = 0; }
   setBadge(S.ncount);
+  // Inde i HOS Studio: fortæl menuen, hvor mange ulæste der er (grønt tal ved Samarbejder)
+  if (admin() && inFrame) { try { parent.postMessage({ hosCreatorNotifs: S.ncount || 0 }, location.origin); } catch (_) {} }
   renderChrome();
 }
 document.addEventListener('click', async (e) => {
