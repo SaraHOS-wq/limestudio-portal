@@ -4,6 +4,7 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import FILES from './files.generated.js';
 import PLANS from './plans.js';
+import { moneyOf, applyPay } from './money.js';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import Anthropic from '@anthropic-ai/sdk';
 
@@ -535,8 +536,23 @@ async function planFor(db, id, isAdmin) {
     if (await db.getMeta(o.flag)) continue;
     vis[o.key] = true; await db.setMeta('vis:' + id, vis); await db.setMeta(o.flag, true);
   }
-  const collabs = p.collabs.map((c) => ({ ...c, visible: c.key in vis ? !!vis[c.key] : c.creator === true }));
+  const pays = (await db.getMeta('pay:' + id)) || {}, answers = (await db.getMeta('gift:' + id)) || {};
+  const collabs = p.collabs.map((c) => ({ ...c, money: moneyOf(c, pays[c.key], answers[c.key]), visible: c.key in vis ? !!vis[c.key] : c.creator === true }));
   return { ...p, collabs: isAdmin ? collabs : collabs.filter((c) => c.visible) };
+}
+
+/* Betaling til creatoren: admin registrerer, hvor langt den er, og hvad der er udbetalt (meta pay:<profil>) */
+async function payApi(db, env, id, body) {
+  const plan = await planFor(db, id, true), c = plan && plan.collabs.find((x) => x.key === body.key);
+  if (!c || !c.money) return json({ error: 'Samarbejdet har ikke et honorar' }, 400);
+  const pays = (await db.getMeta('pay:' + id)) || {}, before = c.money;
+  try { pays[c.key] = applyPay(pays[c.key], body, randomToken(10)); } catch (e) { if (!e.status) throw e; return json({ error: e.message }, e.status); }
+  await db.setMeta('pay:' + id, pays);
+  const next = await planFor(db, id, true), kr = (n) => n.toLocaleString('da-DK', { maximumFractionDigits: 2 }) + ' kr.';
+  const text = body.action === 'add' ? `Der er udbetalt ${kr(pays[c.key].payouts.at(-1).amount)} til dig for samarbejdet med ${c.brand}`
+    : body.action !== 'stage' || before.stage === body.stage ? '' : body.stage === 'faktureret' ? `Limestudio har sendt fakturaen til ${c.brand}` : body.stage === 'klar' ? `${c.brand} har betalt, og dit honorar er klar til udbetaling` : '';
+  if (text && c.visible) await notify(db, id, { kind: 'betaling', collab: c.key, brand: c.brand || '', who: 'Limestudio', to: ['creator'], text }, env);
+  return json({ ok: true, plan: next });
 }
 
 /* Admin opretter og retter selv samarbejder (Sara 24-12-2026) --------- */
@@ -1489,6 +1505,7 @@ async function adminApi(request, env, url) {
       text: `Nyt samarbejde i portalen: ${vc.brand || ''}${vc.title ? ' – ' + vc.title : ''}` }, env);
     return json({ ok: true, plan: await planFor(db, id, true) });
   }
+  if ((m = path.match(/^\/pay\/([^/]+)$/)) && method === 'POST') return payApi(db, env, decodeURIComponent(m[1]), body);
   if ((m = path.match(/^\/collabs\/([^/]+)(?:\/([^/]+))?$/))) return collabsApi(db, env, method, decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null, body);
   if ((m = path.match(/^\/profiles\/([^/]+)$/))) {
     if (method === 'GET') { const id = decodeURIComponent(m[1]); const d = await db.profileData(id); if (d) { d.plan = await planFor(db, id, true); d.done = (await db.getMeta('done:' + id)) || []; } return d ? json(d) : json({ error: 'Ikke fundet' }, 404); }

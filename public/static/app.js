@@ -4,9 +4,9 @@ const $ = (s) => document.querySelector(s);
 const S = { tab: 'overview', profiles: [], cur: null, data: {}, range: 30, filter: 'Alle', sort: 'Nyeste', gtab: 'Alle', shares: [], adding: false,
   share: { brand: '', level: 'kampagne', media: new Set(), expires: 60, rates: false, lang: 'da', created: null, rateRows: null, deal: null, editing: null } };
 
-const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['dashboard', 'Dashboard'], ['strategy', 'Content strategi'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
+const ALL_TABS = [['overview', 'Alle profiler'], ['leads', 'Reach out'], ['signups', 'Tilmeldinger'], ['plan', 'Samarbejder'], ['earn', 'Indtjening'], ['dashboard', 'Dashboard'], ['strategy', 'Content strategi'], ['profile', 'Profil'], ['kit', 'Mediekit'], ['share', 'Del med brand'], ['users', 'Brugere']];
 const admin = () => S.me && S.me.role === 'admin';
-const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id));
+const tabs = () => ALL_TABS.filter(([id]) => S.me && S.me.sections.includes(id === 'earn' ? 'plan' : id));
 // Portalen kan også køre inde i HOS Studio under /creator – alle API-kald og links skal have samme forstavelse
 const API = (/^\/creator(\/|$)/.test(location.pathname) ? '/creator' : '') + '/api';
 const api = async (path, opts = {}) => {
@@ -80,6 +80,7 @@ async function show() {
   v.innerHTML = '<p class="muted">Henter …</p>';
   const d = await getData(S.cur);
   if (S.tab === 'strategy') return admin() && window.LSStrategy ? window.LSStrategy.view(v, d, { api, toast, nameOf, current: () => S.cur }) : (v.innerHTML = '<p class="muted">Ikke tilgængelig.</p>');
+  if (S.tab === 'earn') return window.LSEarn.view(v, d);
   ({ dashboard, profile: profileView, plan: planView, kit, share: shareView })[S.tab](v, d);
 }
 
@@ -268,6 +269,7 @@ function planView(v, d) {
       </span></button>`;
     const fold = (id, sum, body) => `<details class="fold" data-fold="${id}" ${(S.fold || {})[id] ? 'open' : ''}><summary><span>${sum}</span></summary>${body}</details>`;
     v.innerHTML = `<div class="plan wide">${pushBox()}${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2>${admin() ? '<button type="button" class="btn" data-cnew="1">+ Nyt samarbejde</button>' : '<span class="muted mh" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span>'}</div>
+    ${window.LSEarn.strip(plan)}
     ${todoBox}
     <div class="ccards">${active.map(card).join('')}</div>
     ${finished.length ? fold('done', `Afsluttede samarbejder <span class="muted">(${finished.length})</span>`, `<div class="ccards">${finished.map(card).join('')}</div>`) : ''}
@@ -358,10 +360,11 @@ function planView(v, d) {
     : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
   // 3. Honorar (kun hvis samarbejdet har en honoraraftale)
   if (c.pay) h += `<section class="card" id="s-pay"><span class="cap">3 · Honorar</span><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2>Det får du</h2><b style="font-size:26px;font-weight:400;letter-spacing:-.02em">${esc(c.pay.amount)}</b></div>
+    ${window.LSEarn.status(c)}
     ${c.pay.note ? `<p class="muted" style="font-size:14px">${esc(c.pay.note)}</p>` : ''}
     ${(c.pay.rows || []).length ? `<div class="list" style="border-top:1px solid #000;margin-top:0"><div class="muted" style="font-size:12px"><span>&nbsp;</span><span class="row" style="gap:0"><span style="width:110px;text-align:right">EUR</span><span style="width:110px;text-align:right">DKK</span></span></div>${c.pay.rows.map((x) => `<div style="font-size:15px${x.bold ? ';font-weight:500' : ''}"><span>${esc(x.label)}</span><span class="row" style="gap:0"><span class="num" style="width:110px;text-align:right">${esc(x.eur || '')}</span><span class="num" style="width:110px;text-align:right">${esc(x.dkk || '')}</span></span></div>`).join('')}</div>` : ''}
     <div>${(c.pay.steps || []).map((x) => `<div class="trip"><span><b>${esc(x.when)}</b></span><span class="muted">${esc(x.text)}</span></div>`).join('')}</div>
-    ${c.pay.small ? `<p class="muted" style="font-size:13px">${esc(c.pay.small)}</p>` : ''}</section>`;
+    ${c.pay.small ? `<p class="muted" style="font-size:13px">${esc(c.pay.small)}</p>` : ''}${window.LSEarn.panel(c)}</section>`;
   // Dokumenter (kontrakter)
   const docRow = (x) => { const ss = sigs[x.file] || [], mine = ss.find((y) => y.role === myRole), u = fbase + '/doc/' + encodeURIComponent(x.file);
     const status = !x.sign ? esc(x.note || 'PDF') : ss.length ? ss.map((y) => `Underskrevet af ${esc(y.name)} · ${dDate(y.at)}`).join('<br>') : esc(x.note || 'Venter på underskrift');

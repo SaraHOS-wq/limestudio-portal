@@ -503,3 +503,42 @@ body.one .pbar{display:none}
   body.viewer main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   body.viewer .toast{bottom:calc(72px + env(safe-area-inset-bottom))}
 }
+/* ---- Indtjening (2026-12-24): overblik for creatoren + admins registrering ---- */
+.estrip{display:flex;flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:14px 40px;width:100%;text-align:left;cursor:pointer}
+.estrip b{font-weight:400;font-size:24px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.estrip .ego{margin-left:auto;font-size:14px;color:var(--mid)}
+.estrip:hover .ego{color:#000;text-decoration:underline}
+.earn h2{font-size:20px;font-weight:400;letter-spacing:-.02em;padding-bottom:10px}
+.earn .epad{padding:12px 0;border-top:1px solid var(--line)}
+.esum{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:20px;margin:0;padding:20px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.esum div{display:flex;flex-direction:column;gap:6px;min-width:0}
+.esum dt{font-size:13px;color:var(--mid)}
+.esum dd{margin:0;font-size:22px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.esum .emain dd{font-size:34px;line-height:1.1}
+.erow{align-items:flex-start;padding:14px 0}
+.eamt{flex:none;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.est{display:block;white-space:nowrap;color:#000!important}
+.est::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;border:1px solid #9a9a9a}
+.est.faktureret::before{background:#d8d8d8}
+.est.klar::before,.est.udbetalt::before{background:var(--lime);border-color:var(--lime)}
+.ebox{border-top:1px solid var(--line)}
+.epay{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid var(--line);font-size:15px}
+.epay>span:first-child{flex:1}
+.epay .ux{width:44px;height:44px;font-size:20px;color:var(--mid)}
+.eadm{display:flex;flex-direction:column;gap:18px;padding-top:18px;border-top:1px solid var(--line)}
+.eseg{display:flex;flex-wrap:wrap;gap:4px 22px}
+.eseg button{border:0;border-bottom:1px solid transparent;background:none;padding:0;min-height:44px;font-size:15px;color:var(--mid);cursor:pointer}
+.eseg button.on{color:#000;border-bottom-color:#000}
+.eform{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:flex-end}
+.eform label{display:flex;flex-direction:column;gap:4px;font-size:13px;flex:1 1 180px;min-width:0}
+.eform input:not([type=checkbox]){border:0;border-bottom:1px solid #d8d8d8;border-radius:0;background:none;min-height:44px;font-size:16px;width:100%;outline:none}
+.eform input:focus{border-bottom-color:#000}
+.eform .echk{flex:1 1 100%;flex-direction:row;align-items:center;gap:10px;min-height:44px;font-size:14px}
+.eform .echk input{width:18px;height:18px;flex:none;accent-color:#2f6b00}
+.eform .btn{border-color:#d8d8d8}
+@media (max-width:640px){
+  .esum{grid-template-columns:1fr 1fr;gap:18px}
+  .esum .emain{grid-column:1/-1}
+  .estrip{gap:12px 28px}.estrip b{font-size:20px}.estrip .ego{margin-left:0;flex:1 1 100%}
+  body.viewer .tabs .pill{padding:0 4px;letter-spacing:.04em}
+}
