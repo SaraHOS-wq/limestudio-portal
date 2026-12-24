@@ -7,7 +7,7 @@ self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
     await self.registration.showNotification(d.title || 'Limestudio', { body: d.body || 'Der er nyt i portalen', tag: d.tag || undefined,
       icon: '/static/icon-180.png', badge: '/static/icon-180.png', data: { url: d.url || '/' } });
-    try { if (self.navigator.setAppBadge) { const n = (await self.registration.getNotifications()).length; await self.navigator.setAppBadge(n || 1); } } catch (_) {}
+    try { if (self.navigator.setAppBadge) { const n = typeof d.badge === 'number' ? d.badge : (await self.registration.getNotifications()).length; n ? await self.navigator.setAppBadge(n) : await self.navigator.clearAppBadge(); } } catch (_) {}
   })());
 });
 self.addEventListener('notificationclick', (e) => {

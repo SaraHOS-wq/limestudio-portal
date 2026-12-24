@@ -964,13 +964,18 @@ async function pushNotif(env, db, id, n) {
   if (!targets.length) return;
   const v = await vapidKeys(db);
   const payload = { title: n.brand ? `${n.brand} · Limestudio` : 'Limestudio', body: n.text || n.title || 'Der er nyt i portalen', tag: n.id, url: '/?n=' + encodeURIComponent(id) };
+  // Tal på app-ikonet for Limestudio: ulæste på alle profiler
+  let adminUnread = 0;
+  if (targets.some((s) => s.role === 'admin')) for (const pid of Object.keys(PLANS)) adminUnread += notifsFor((await db.getMeta('notif:' + pid)) || [], 'admin', new Set()).filter((x) => !(x.seen || []).includes('admin')).length;
   const gone = new Set(), log = [];
   await Promise.allSettled(targets.map(async (s) => {
     let st = 0, err = '';
-    try { const r = await webPush(v, s.sub, payload); st = r.status; if (!r.ok) err = (await r.text()).slice(0, 160); }
+    // Tilmeldt fra HOS Studio (hosstudio.dk/lime): klik åbner Samarbejder i HOS Studio
+    const pl = { ...payload, ...(s.role === 'admin' ? { badge: adminUnread } : {}), ...(s.app === 'hos' ? { url: '/lime#/creators/samarbejder' } : {}) };
+    try { const r = await webPush(v, s.sub, pl); st = r.status; if (!r.ok) err = (await r.text()).slice(0, 160); }
     catch (e) { err = String(e && e.message || e).slice(0, 160); }
     if (st === 404 || st === 410) gone.add(s.sub.endpoint);
-    log.push({ at: new Date().toISOString(), role: s.role, who: s.who, host: new URL(s.sub.endpoint).host, status: st, err, kind: n.kind });
+    log.push({ at: new Date().toISOString(), role: s.role, app: s.app || 'portal', who: s.who, host: new URL(s.sub.endpoint).host, status: st, err, kind: n.kind });
   }));
   // De seneste push-forsøg gemmes, så Limestudio kan se om beskederne når frem
   await db.setMeta('pushlog', [...log, ...((await db.getMeta('pushlog')) || [])].slice(0, 30));
@@ -993,7 +998,7 @@ async function pushApi(request, env, url, session) {
     if (!/^https:\/\//.test(ep) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json({ error: 'Ugyldig' }, 400);
     if (!isAdmin && !session.user.sections.includes('plan')) return json({ error: 'Ikke tilladt' }, 403);
     const all = ((await db.getMeta('pushsubs')) || []).filter((s) => s.sub.endpoint !== ep);
-    all.push({ role: isAdmin ? 'admin' : 'creator', uid: isAdmin ? 'admin' : session.user.id, who: whoOf(isAdmin, session), profiles: isAdmin ? [] : session.user.profiles,
+    all.push({ app: b.app === 'hos' && isAdmin ? 'hos' : 'portal', role: isAdmin ? 'admin' : 'creator', uid: isAdmin ? 'admin' : session.user.id, who: whoOf(isAdmin, session), profiles: isAdmin ? [] : session.user.profiles,
       sub: { endpoint: ep.slice(0, 800), keys: { p256dh: String(sub.keys.p256dh).slice(0, 200), auth: String(sub.keys.auth).slice(0, 100) } }, ua: (request.headers.get('user-agent') || '').slice(0, 160), at: new Date().toISOString() });
     await db.setMeta('pushsubs', all.slice(-50));
     return json({ ok: true });
