@@ -871,6 +871,12 @@ async function pushApi(request, env, url, session) {
   const db = store(env), method = request.method, p = url.pathname.replace(/^\/api\/push/, '');
   const isAdmin = session.role === 'admin';
   if (p === '/key' && method === 'GET') return json({ key: (await vapidKeys(db)).pub });
+  // Hvor mange enheder får push (kun tal – vises for Limestudio, så man kan se om det virker)
+  if (p === '/status' && method === 'GET') {
+    if (!isAdmin) return json({ error: 'Kun Limestudio' }, 403);
+    const subs = (await db.getMeta('pushsubs')) || [];
+    return json({ admin: subs.filter((x) => x.role === 'admin').length, creator: subs.filter((x) => x.role === 'creator').map((x) => x.who).filter((w, i, a) => a.indexOf(w) === i), creatorN: subs.filter((x) => x.role === 'creator').length });
+  }
   if (method !== 'POST') return json({ error: 'Ukendt' }, 404);
   const b = await request.json().catch(() => ({}));
   const sub = b.sub || {}, ep = String(sub.endpoint || '');
@@ -1208,6 +1214,7 @@ async function filesApi(request, env, url, session) {
     } else if (act === 'format') {
       if (!REVIEW_FORMATS.includes(b.format)) return json({ error: 'Ukendt format' }, 400);
       cur.format = b.format;
+      if (!isAdmin) note = { kind: 'tekst', merge: true, text: `${who} har rettet i opslaget “${info.title}”`, to: ['admin'] };
     } else if (act === 'gen') {
       const locked = !isAdmin && (cur.status === 'afventer' || cur.status === 'godkendt');
       if (b.caption !== undefined && !locked) cur.caption = String(b.caption || '').slice(0, 2200);
@@ -1215,11 +1222,13 @@ async function filesApi(request, env, url, session) {
       try { cur.gen = { ...(await genPost(env, { caption: cur.caption, title: info.title, brand: coll.brand, creator: cut(b.creator, 80), files })), at }; }
       catch (e) { console.error('gen', e); cur.gen = { ...genFallback(cur.caption, files.length), ai: false, at }; }
       if (REVIEW_FORMATS.includes(b.format)) cur.format = b.format;
+      if (!isAdmin) note = { kind: 'tekst', merge: true, text: `${who} har rettet i opslaget “${info.title}”`, to: ['admin'] };
     } else if (act === 'gentekst') {
       const g = cur.gen || { linkedin: '', story: [] };
       if (b.linkedin !== undefined) g.linkedin = String(b.linkedin || '').slice(0, 3000);
       if (Array.isArray(b.story)) g.story = b.story.slice(0, 10).map((s) => ({ text: String(s.text || '').slice(0, 200), media: Number.isInteger(s.media) ? s.media : null }));
       cur.gen = { ...g, at };
+      if (!isAdmin) note = { kind: 'tekst', merge: true, text: `${who} har rettet i opslaget “${info.title}”`, to: ['admin'] };
     } else if (act === 'kommentar') {
       const text = cut(b.text, 2000);
       if (!text) return json({ error: 'Skriv en kommentar' }, 400);

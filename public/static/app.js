@@ -33,6 +33,7 @@ async function load() {
   renderChrome();
   loadNotifCount();
   pushInit();
+  if (admin()) api('/push/status').then((x) => { S.pushStatus = x; if (S.tab === 'plan') show(); }).catch(() => {});
   await show();
 }
 async function getData(id) {
@@ -795,6 +796,10 @@ async function pushOff() {
   S.push.sub = null; toast('Notifikationer er slået fra på denne enhed'); show();
 }
 function pushBox() {
+  const st = admin() && S.pushStatus ? `<p class="muted" style="font-size:12px;margin:0">Telefoner/computere med notifikationer: Limestudio ${S.pushStatus.admin} · creator ${S.pushStatus.creatorN}${S.pushStatus.creator.length ? ' (' + S.pushStatus.creator.map(esc).join(', ') + ')' : ''}</p>` : '';
+  return st + pushBox1();
+}
+function pushBox1() {
   if (S.push.sub && Notification.permission === 'granted') return `<p class="muted" style="font-size:13px;margin:0">🔔 Notifikationer er slået til på denne enhed · <button type="button" class="ubtn" data-push="test">Send test</button> <button type="button" class="ubtn" data-push="off">Slå fra</button></p>`;
   if (S.push.hide) return '';
   const wrap = (body) => `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px;align-items:flex-start"><span class="stack" style="gap:4px"><span class="cap">Få besked på telefonen</span>${body}</span><button type="button" class="ubtn" data-push="hide" aria-label="Skjul">×</button></div></section>`;
