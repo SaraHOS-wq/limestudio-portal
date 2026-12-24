@@ -42,6 +42,7 @@ async function getData(id) {
 }
 
 function renderChrome() {
+  document.body.classList.toggle('one', !admin() && S.profiles.length <= 1);
   $('#tabs').innerHTML = tabs().map(([id, l]) => `<button type="button" class="pill ${S.tab === id ? 'on' : ''}" data-tab="${id}">${l}${id === 'plan' && S.ncount ? ` <span class="nbadge">${S.ncount}</span>` : ''}</button>`).join('');
   const ls = S.status && S.status.lastSync;
   $('#synced').textContent = ls ? `Opdateret ${day(ls.at)} kl. ${new Date(ls.at).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}` : (S.status && !S.status.windsor ? 'Windsor-nøgle mangler' : 'Ikke hentet endnu');
@@ -249,17 +250,29 @@ function planView(v, d) {
   // ---- oversigt: alle samarbejder øverst, samme opbygning på hvert kort
   if (ci == null || !plan.collabs[ci]) {
     const unread = notifs.filter((n) => n.unread);
-    v.innerHTML = `<div class="plan wide">${pushBox()}${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2>${admin() ? '<button type="button" class="btn" data-cnew="1">+ Nyt samarbejde</button>' : '<span class="muted" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span>'}</div>
-    <div class="ccards">${list.map(({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
+    // "Det skal du nu": det næste i hvert aktivt samarbejde, sorteret efter deadline – så man ikke skal åbne hvert kort
+    const ended = (m) => ['Afsluttet', 'Takket nej', 'Deltager ikke'].includes(m.status);
+    const active = list.filter(({ m }) => !ended(m)), finished = list.filter(({ m }) => ended(m));
+    const todo = active.map(({ c, i, m }) => { const g = c.gift, ans = g && gifts[c.key];
+      if (g && !ans && S.gift[p.id]) return { i, c, key: 'svar', text: g.kind === 'rsvp' ? 'Svar på invitationen' : g.kind === 'accept' ? 'Sig ja eller nej til samarbejdet' : 'Svar på gaven', due: m.nextDue || c.from, ask: true };
+      return m.nextItem ? { i, c, key: m.nextItem.key, text: m.nextItem.text, due: m.nextDue, late: m.nextDue < today } : null; }).filter(Boolean).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+    const dueTxt = (d) => { if (!d) return ''; const n = Math.round((new Date(d) - new Date(today)) / 864e5); return n < 0 ? 'For sent' : n === 0 ? 'I dag' : n === 1 ? 'I morgen' : n <= 14 ? `Om ${n} dage` : dShort(d); };
+    const todoBox = todo.length ? `<section class="card todo"><span class="cap">${first ? 'Det skal du nu' : 'Næste deadlines'}</span>${todo.slice(0, 6).map((x) => `<button type="button" class="trow ${x.late ? 'late' : ''}" data-todo="${x.i}|${esc(x.key)}"><span class="tmain"><b>${esc(x.c.brand)}</b><span>${esc(x.text)}</span></span><span class="tag ${x.late ? 'warn' : x.ask ? 'on' : ''}">${x.ask && !x.due ? 'Svar' : dueTxt(x.due)}</span></button>`).join('')}</section>` : '';
+    const card = ({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
         <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' || m.status === 'Deltager' ? 'on' : m.status === 'Afventer svar' ? 'warn' : ''}">${m.status}</span></span>
         ${admin() && !c.visible ? '<span class="tag" style="border-color:#c2410c;color:#c2410c;align-self:flex-start">Skjult for creator</span>' : ''}
-        <span class="muted" style="font-size:14px">${esc(c.title)}</span>
-        <dl class="facts"><dt>Periode</dt><dd>${period(c)}</dd><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd>
+        <span class="muted ctitle" style="font-size:14px">${esc(c.title)}</span>
+        <dl class="facts"><dt class="mh">Periode</dt><dd class="mh">${period(c)}</dd><dt class="mh">Indhold</dt><dd class="mh">${esc(c.deliver || '')}</dd>
           <dt>Næste</dt><dd>${m.nextItem ? `${esc(m.nextItem.text)} <span class="muted">· inden ${dShort(m.nextDue)}</span>` : m.all.length ? 'Alt er lavet' : 'Afventer aftale'}</dd></dl>
         ${m.all.length ? `<span class="row" style="gap:10px;align-items:center"><span style="flex:1">${bar(m.n, m.all.length)}</span><span class="muted" style="font-size:12px">${m.n}/${m.all.length}</span></span>` : ''}
-      </span></button>`).join('')}</div>
-    ${wishBlock(p)}
-    ${(plan.trips || []).length ? `<section class="stack" style="gap:6px;max-width:760px"><h2>Rejser</h2><div>${plan.trips.map(tripLine).join('')}</div></section>` : ''}
+      </span></button>`;
+    const fold = (id, sum, body) => `<details class="fold" data-fold="${id}" ${(S.fold || {})[id] ? 'open' : ''}><summary><span>${sum}</span></summary>${body}</details>`;
+    v.innerHTML = `<div class="plan wide">${pushBox()}${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2>${admin() ? '<button type="button" class="btn" data-cnew="1">+ Nyt samarbejde</button>' : '<span class="muted mh" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span>'}</div>
+    ${todoBox}
+    <div class="ccards">${active.map(card).join('')}</div>
+    ${finished.length ? fold('done', `Afsluttede samarbejder <span class="muted">(${finished.length})</span>`, `<div class="ccards">${finished.map(card).join('')}</div>`) : ''}
+    ${fold('wish', first ? 'Brand-ønsker · hvem drømmer du om at arbejde med?' : 'Brand-ønsker', wishBlock(p))}
+    ${(plan.trips || []).length ? fold('trips', `Rejser <span class="muted">(${plan.trips.length})</span>`, `<div class="stack" style="gap:6px;max-width:760px">${plan.trips.map(tripLine).join('')}</div>`) : ''}
     <p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
     return;
   }
@@ -273,18 +286,18 @@ function planView(v, d) {
     const mny = (n) => (n === null || n === undefined ? '' : cur === 'EUR' ? '€' + Number(n).toLocaleString('da-DK') : Number(n).toLocaleString('da-DK') + ' kr.');
     const sum = (o.lines || []).reduce((x, l) => x + (l.price || 0) * (l.qty || 1), 0), pk = o.package ?? null;
     h += `<section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Brief fra ${esc(c.brand)} · via Limestudio</span><span class="tag">${m.status}</span></div>
-      <h1>${esc(nameOf(p))} × <em style="font-style:italic;color:var(--mid)">${esc(b.title || c.brand)}</em></h1>${b.lead ? `<span class="muted" style="font-size:15px">${esc(b.lead)}</span>` : ''}</div></section>
-    <section class="card"><span class="cap">Tilbud</span><h2>Det har ${esc(c.brand)} købt</h2><div class="list" style="border-top:1px solid #000;margin-top:0">
+      <h1>${esc(nameOf(p))} × <em style="font-style:italic;color:var(--mid)">${esc(b.title || c.brand)}</em></h1>${b.lead ? `<span class="muted" style="font-size:15px">${esc(b.lead)}</span>` : ''}${admin() ? '' : `<span><button type="button" class="btn lime" data-goto="svar">Svar på briefen</button></span>`}</div></section>%%JUMP%%
+    <section class="card" id="s-offer"><span class="cap">Tilbud</span><h2>Det har ${esc(c.brand)} købt</h2><div class="list" style="border-top:1px solid #000;margin-top:0">
       ${(o.lines || []).map((l) => `<div style="font-size:15px"><span>${l.qty} × ${esc(l.type)}</span><span class="num">${mny(l.price * l.qty)}</span></div>`).join('')}
       ${pk !== null && sum && pk !== sum ? `<div style="font-size:15px"><span class="muted">Listepris</span><span class="num muted" style="text-decoration:line-through">${mny(sum)}</span></div><div style="font-size:15px"><span class="muted">Rabat${o.pct ? ` (${o.pct} %)` : ''}</span><span class="num muted">−${mny(sum - pk)}</span></div>` : ''}
       <div style="font-size:17px"><span><b style="font-weight:500">${pk !== null ? 'Pakkepris' : 'Pris i alt'}</b></span><span class="num"><b style="font-weight:500">${mny(pk !== null ? pk : sum)}</b></span></div></div>
       ${c.pay && (c.pay.rows || []).length ? `<div class="list" style="border-top:1px solid #000;margin-top:14px"><div class="muted" style="font-size:12px"><span>Sådan fordeles honoraret</span><span class="row" style="gap:0"><span style="width:100px;text-align:right">EUR</span><span style="width:110px;text-align:right">DKK</span></span></div>${c.pay.rows.map((x) => `<div style="font-size:15px${x.bold ? ';font-weight:500' : ''}"><span>${esc(x.label)}</span><span class="row" style="gap:0"><span class="num" style="width:100px;text-align:right">${esc(x.eur || '')}</span><span class="num" style="width:110px;text-align:right">${esc(x.dkk || '')}</span></span></div>`).join('')}</div>` : ''}
       ${c.pay && c.pay.note ? `<p class="muted" style="font-size:13px">${esc(c.pay.note)}</p>` : ''}</section>
-    ${(b.points || []).length ? `<section class="card"><span class="cap">Brief</span><h2>Det ønsker ${esc(c.brand)}</h2><ul class="musts">${b.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
-    ${(b.about || []).length ? `<section class="card"><span class="cap">Læs om brandet her</span><h2>Om ${esc(c.brand)}</h2>${b.about.map((x) => `<p style="font-size:15px">${esc(x)}</p>`).join('')}</section>` : ''}`;
+    ${(b.points || []).length ? `<section class="card" id="s-brief"><span class="cap">Brief</span><h2>Det ønsker ${esc(c.brand)}</h2><ul class="musts">${b.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+    ${(b.about || []).length ? `<section class="card" id="s-about"><span class="cap">Læs om brandet her</span><h2>Om ${esc(c.brand)}</h2>${b.about.map((x) => `<p style="font-size:15px">${esc(x)}</p>`).join('')}</section>` : ''}`;
   } else h += `
   <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
-    <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>`;
+    <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>%%JUMP%%`;
   if (admin()) h += `<section class="card"><div class="row" style="justify-content:space-between;gap:12px;align-items:center"><div class="stack" style="gap:2px"><span class="cap">Kun admin</span><b>${c.visible ? 'Synlig for creatoren' : 'Skjult for creatoren'}</b><span class="muted" style="font-size:13px">${c.visible ? 'Creatoren kan se samarbejdet i sin portal.' : 'Kun du kan se samarbejdet. Slå det til, når creatoren må se det.'}</span></div><span class="row" style="gap:8px"><button type="button" class="btn" data-cedit="${esc(c.key)}">Ret samarbejde</button><button type="button" class="btn ${c.visible ? '' : 'lime'}" data-cvis="${esc(c.key)}" data-on="${c.visible ? 0 : 1}">${c.visible ? 'Skjul for creator' : 'Gør synlig for creator'}</button></span></div></section>`;
   // Gave uden forpligtelser: billeder af mulighederne + svar (ja/nej, farve, størrelse)
   if (c.gift) { const g = c.gift, a = gifts[c.key], editing = S.giftEdit === c.key || !a, opts = g.options || [], accept = g.kind === 'accept' || g.kind === 'rsvp', rsvp = g.kind === 'rsvp';
@@ -293,7 +306,7 @@ function planView(v, d) {
     const gallery = groups.map((gm) => `<div class="stack" style="gap:8px"><span class="cap">${esc(gm)}</span><div class="gopts">${opts.map((o, i) => (o.model === gm ? pick(o, i) : '')).join('')}</div></div>`).join('');
     const ansTxt = a ? rsvp ? `<b>${a.want === 'ja' ? 'Jeg deltager' : 'Jeg deltager ikke'}</b>` : (a.want === 'ja' ? (accept || !a.model ? '<b>Ja tak</b>' : `<b>Ja tak</b> · ${esc(a.model)} · ${esc(a.color)} · str. ${esc(a.size)}`) : '<b>Nej tak</b>') : '';
     const sel = a && a.option != null ? opts[a.option] : null;
-    h += `<section class="card gift"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><span class="stack" style="gap:4px"><span class="cap">${rsvp ? 'Invitation · dit svar' : accept ? 'Samarbejde · dit svar' : 'Gave · uden forpligtelser'}</span><h2>${esc(g.question || 'Ønsker du den?')}</h2></span>${a ? `<span class="tag on">Svar sendt</span>` : `<span class="tag">Afventer svar</span>`}</div>
+    h += `<section class="card gift" id="svar"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><span class="stack" style="gap:4px"><span class="cap">${rsvp ? 'Invitation · dit svar' : accept ? 'Samarbejde · dit svar' : 'Gave · uden forpligtelser'}</span><h2>${esc(g.question || 'Ønsker du den?')}</h2></span>${a ? `<span class="tag on">Svar sendt</span>` : `<span class="tag">Afventer svar</span>`}</div>
       ${g.intro ? `<p style="font-size:15px">${esc(g.intro)}</p>` : ''}
       ${(g.facts || []).length ? `<dl class="facts">${g.facts.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join('')}</dl>` : ''}
       ${g.img ? `<div class="ginv"><img src="${esc(g.img)}" alt="${esc(g.imgAlt || 'Invitation')}" loading="lazy"></div>` : ''}
@@ -306,7 +319,7 @@ function planView(v, d) {
         <label class="stack" style="gap:6px"><b>Kommentar</b> <span class="muted" style="font-size:13px">Valgfrit</span><textarea name="note" rows="2" placeholder="${rsvp ? 'Fx hvis du kommer lidt senere eller tager nogen med' : accept ? 'Fx spørgsmål eller ønsker til briefen' : 'Fx hvis du er i tvivl om størrelsen'}">${esc((a && a.note) || '')}</textarea></label>
         <div class="row" style="gap:10px"><button type="submit" class="btn lime">Send svar</button>${a ? `<button type="button" class="ubtn" data-gedit="">Fortryd</button>` : ''}</div></form>`}
     </section>`; }
-  if (briefMode) { h += `<p class="muted" style="font-size:13px">Spørgsmål til briefen? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`; v.innerHTML = h; return; }
+  if (briefMode) { h += `<p class="muted" style="font-size:13px">Spørgsmål til briefen? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`; v.innerHTML = jumpify(h); return; }
   // Ulæste notifikationer for dette samarbejde vises øverst og markeres som set
   const myN = notifs.filter((n) => n.collab === c.key && n.unread);
   if (myN.length) { h += `<section class="card nbox"><span class="cap">Nyt</span>${myN.slice(0, 8).map(nLine).join('')}</section>`;
@@ -320,28 +333,31 @@ function planView(v, d) {
       <span class="muted" style="font-size:13px">${ap ? `${shared.length} content delt. Kunden ser kun det, du har sat “Del med kunden” på, og kan kommentere og godkende.` : 'Lav et link, som kun viser det content, du vælger at dele. Kunden kan kommentere og godkende.'}</span></div>
       <span class="row" style="gap:8px">${ap ? `<button type="button" class="btn lime" data-copy="${esc(ap.url)}">Kopiér kundelink</button><a class="btn" href="${esc(ap.url)}" target="_blank" rel="noopener">Åbn</a><button type="button" class="ubtn" data-apvoff="${esc(c.key)}">Luk linket</button>` : `<button type="button" class="btn lime" data-apv="${esc(c.key)}">Lav kundelink</button>`}</span></div>
       ${ap ? `<div class="row" style="gap:6px;align-items:center"><span class="muted" style="font-size:13px">Sprog på kundelinket:</span>${[['da', 'Dansk'], ['en', 'English']].map(([l, n]) => `<button type="button" class="pill ${(ap.lang || 'da') === l ? 'on' : ''}" data-apvlang="${esc(c.key)}|${l}">${n}</button>`).join('')}</div>` : ''}</section>`; }
-  h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="stack" style="gap:4px"><span class="cap">Content til godkendelse</span><h2>Samlet overblik</h2></span><button type="button" class="btn" data-xnew="${esc(c.key)}">+ Nyt content</button></div>
+  let contentCard = `<section class="card" id="s-content"><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="stack" style="gap:4px"><span class="cap">Content til godkendelse</span><h2>Samlet overblik</h2></span><button type="button" class="btn" data-xnew="${esc(c.key)}">+ Nyt content</button></div>
     ${S.xnew === c.key ? `<form class="row xform" data-xform="${esc(c.key)}" style="gap:8px;flex-wrap:wrap"><input name="t" placeholder="Titel, fx “LinkedIn-opslag om lanceringen”" required maxlength="120" style="flex:2;min-width:220px"><select name="k">${['Reel', 'Karrusel', 'Stories', 'LinkedIn', 'Opslag'].map((k) => `<option>${k}</option>`).join('')}</select><button type="submit" class="btn lime">Opret</button><button type="button" class="ubtn" data-xnew="">Fortryd</button></form>` : ''}
     ${rItems.length ? `<div class="rlist">${rItems.map((x) => { const rv = revs[x.key] || {}, [lbl, on] = RS[rv.status] || RS.kladde, nc = (rv.comments || []).length, cs = rv.cstatus;
       return `<button type="button" class="rrow" data-jump="${esc(x.key)}"><span><b>${esc(x.text)}</b> <span class="muted">· ${esc(x.kind)}</span></span><span class="row" style="gap:6px">${nc ? `<span class="tag">${nc} kommentar${nc > 1 ? 'er' : ''}</span>` : ''}${rv.client && rv.clientCollab === c.key ? '<span class="tag">Delt</span>' : ''}${cs ? `<span class="tag ${cs.status === 'godkendt' ? 'on' : 'warn'}">Kunde: ${cs.status}</span>` : ''}<span class="tag ${on}">${lbl}</span></span></button>`; }).join('')}</div>` : '<p class="muted">Intet content endnu. Læg det ind under opgaverne nedenfor, eller tryk “+ Nyt content” for fx et LinkedIn-opslag eller en ekstra video.</p>'}
     ${xs.map((x) => `<div class="xitem"><div class="row" style="justify-content:space-between;gap:8px"><b>${esc(x.text)}</b>${admin() ? `<button type="button" class="ubtn" data-xdel="${esc(x.key)}">Slet</button>` : ''}</div>${content(x)}</div>`).join('')}</section>`;
+  if (!admin() && !rItems.length && S.xnew !== c.key) contentCard = `<section class="card slimcard" id="s-content"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><span class="stack" style="gap:2px"><span class="cap">Content til godkendelse</span><span class="muted" style="font-size:14px">Intet endnu · læg det ind under opgaven</span></span><button type="button" class="ubtn" data-xnew="${esc(c.key)}">+ Ekstra content</button></div></section>`;
+  if (admin()) h += contentCard;
   // Til Limestudio: karruseller, der venter på godkendelse
   if (admin()) { const wait = m.all.filter((x) => (revs[x.key] || {}).status === 'afventer');
     if (wait.length) h += `<section class="card warn"><h2>Venter på din godkendelse</h2>${wait.map((x) => check(x)).join('')}</section>`; }
   // 1. Det skal du lave
   h += m.late.map((r) => `<section class="card warn"><h2>Mangler fra ${monthName(r.ym).toLowerCase()}</h2>${r.items.filter((x) => !done.has(x.key)).map(check).join('')}</section>`).join('');
-  if (!m.all.length) h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Afventer aftale</h2><p class="muted">${esc(c.pending || 'Indholdet er ikke aftalt endnu.')}</p></section>`;
+  if (!m.all.length) h += `<section class="card now" id="s-now"><span class="cap">1 · Det skal du lave</span><h2>Afventer aftale</h2><p class="muted">${esc(c.pending || 'Indholdet er ikke aftalt endnu.')}</p></section>`;
   else if (m.next) { const left = Math.max(0, Math.round((new Date(m.next.due) - new Date(today)) / 864e5));
-    h += `<section class="card now"><div class="nowhead"><div class="stack" style="gap:4px"><span class="cap">1 · ${m.next.ym === nowYm ? 'Det skal du lave nu' : 'Det næste du skal lave'}</span><h2>${monthName(m.next.ym)}</h2></div><div class="due"><b>${left}</b><span>dage til<br>${dShort(m.next.due)}</span></div></div>
+    h += `<section class="card now" id="s-now"><div class="nowhead"><div class="stack" style="gap:4px"><span class="cap">1 · ${m.next.ym === nowYm ? 'Det skal du lave nu' : 'Det næste du skal lave'}</span><h2>${monthName(m.next.ym)}</h2></div><div class="due"><b>${left}</b><span>dage til<br>${dShort(m.next.due)}</span></div></div>
       ${m.next.theme ? `${m.next.theme.theme || m.next.theme.desc ? `<p class="theme">${m.next.theme.theme ? `<b>Tema:</b> ${esc(m.next.theme.theme)}. ` : ''}<span class="muted">${esc(m.next.theme.desc)}</span></p>` : ''}` : `<p class="theme"><b>Ingen opslag denne måned.</b> <span class="muted">Du skal ikke lægge noget op for ${esc(c.brand)} i ${MDA[Number(m.next.ym.slice(5)) - 1]} – kun det her:</span></p>`}<div class="list2">${m.next.items.map(check).join('')}</div></section>`; }
-  else h += `<section class="card now"><span class="cap">1 · Det skal du lave</span><h2>Alt er lavet</h2><p class="muted">Godt gået – der er ikke flere opgaver i dette samarbejde.</p></section>`;
+  else h += `<section class="card now" id="s-now"><span class="cap">1 · Det skal du lave</span><h2>Alt er lavet</h2><p class="muted">Godt gået – der er ikke flere opgaver i dette samarbejde.</p></section>`;
+  if (!admin()) h += contentCard;
   // 2. Husk
-  if (c.disclosure || c.rules.length) h += `<section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">2 · Husk</span><h2>${c.gift && c.gift.kind === 'rsvp' ? 'Godt at vide' : 'Før du poster'}</h2></span>${c.disclosure ? `<button type="button" class="btn" data-copy="${esc(c.disclosure)}">Kopiér “${esc(c.disclosure)}”</button>` : ''}</div>
+  if (c.disclosure || c.rules.length) h += `<section class="card" id="s-husk"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">2 · Husk</span><h2>${c.gift && c.gift.kind === 'rsvp' ? 'Godt at vide' : 'Før du poster'}</h2></span>${c.disclosure ? `<button type="button" class="btn" data-copy="${esc(c.disclosure)}">Kopiér “${esc(c.disclosure)}”</button>` : ''}</div>
     ${c.disclosure ? `<ul class="musts"><li>Du skal skrive enten <b>“${esc(c.disclosure)}”</b>${c.disclosureAlt ? ` eller <b>“${esc(c.disclosureAlt)}”</b>` : ''}. Start teksten med det på opslag – og skriv det på <b>hver</b> story.</li><li>${c.tag ? `Tag <b>${esc(c.tag)}</b> og slå` : 'Slå'} <b>betalt partnerskab</b> til.</li></ul>
       ${c.rules.length ? `<details><summary>Alle aftaler med ${esc(c.brand)}</summary><ol class="rules">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ol></details>` : ''}`
     : `<ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`}</section>`;
   // 3. Honorar (kun hvis samarbejdet har en honoraraftale)
-  if (c.pay) h += `<section class="card"><span class="cap">3 · Honorar</span><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2>Det får du</h2><b style="font-size:26px;font-weight:400;letter-spacing:-.02em">${esc(c.pay.amount)}</b></div>
+  if (c.pay) h += `<section class="card" id="s-pay"><span class="cap">3 · Honorar</span><div class="row" style="justify-content:space-between;align-items:baseline;gap:8px"><h2>Det får du</h2><b style="font-size:26px;font-weight:400;letter-spacing:-.02em">${esc(c.pay.amount)}</b></div>
     ${c.pay.note ? `<p class="muted" style="font-size:14px">${esc(c.pay.note)}</p>` : ''}
     ${(c.pay.rows || []).length ? `<div class="list" style="border-top:1px solid #000;margin-top:0"><div class="muted" style="font-size:12px"><span>&nbsp;</span><span class="row" style="gap:0"><span style="width:110px;text-align:right">EUR</span><span style="width:110px;text-align:right">DKK</span></span></div>${c.pay.rows.map((x) => `<div style="font-size:15px${x.bold ? ';font-weight:500' : ''}"><span>${esc(x.label)}</span><span class="row" style="gap:0"><span class="num" style="width:110px;text-align:right">${esc(x.eur || '')}</span><span class="num" style="width:110px;text-align:right">${esc(x.dkk || '')}</span></span></div>`).join('')}</div>` : ''}
     <div>${(c.pay.steps || []).map((x) => `<div class="trip"><span><b>${esc(x.when)}</b></span><span class="muted">${esc(x.text)}</span></div>`).join('')}</div>
@@ -354,15 +370,22 @@ function planView(v, d) {
         <input name="n" autocomplete="name" placeholder="Dit fulde navn" required minlength="4" value="${esc(admin() ? '' : (S.me.name || ''))}">
         <label class="row" style="gap:8px;font-size:14px"><input type="checkbox" name="a" required> Jeg har læst og accepterer aftalen</label>
         <button type="submit" class="btn lime">Underskriv</button></form>` : ''}</div>`; };
-  if ((c.docs || []).length) h += `<section class="card"><span class="cap">Dokumenter</span><h2>Aftaler</h2><div>${c.docs.map(docRow).join('')}</div></section>`;
+  if ((c.docs || []).length) h += `<section class="card" id="s-docs"><span class="cap">Dokumenter</span><h2>Aftaler</h2><div>${c.docs.map(docRow).join('')}</div></section>`;
   // 4. Hele planen
-  if (m.all.length) h += `<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">${c.pay ? 4 : 3} · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
+  if (m.all.length) h += `<section class="stack" id="s-plan" style="gap:10px"><div class="row" style="justify-content:space-between;align-items:baseline"><span class="stack" style="gap:4px"><span class="cap">${c.pay ? 4 : 3} · Overblik</span><h2>Hele planen</h2></span><span class="muted" style="font-size:14px">${m.n} af ${m.all.length} lavet</span></div>${bar(m.n, m.all.length)}
     <div class="months">${m.months.map((r) => { const n = r.items.filter((x) => done.has(x.key)).length, complete = r.items.length > 0 && n === r.items.length, quiet = !r.theme;
       return `<details class="mon ${r.due < today ? 'past' : ''}"><summary><span class="mname">${monthName(r.ym)}</span><span class="mtheme">${quiet ? '<span class="muted">Ingen opslag denne måned</span>' : esc(r.theme.theme)}</span><span class="mstat">${!r.items.length ? '<span class="tag">Fri</span>' : complete ? '<span class="tag on">Færdig</span>' : `${n}/${r.items.length}`}</span></summary>
         <div class="mbody">${quiet ? `<p class="muted" style="font-size:14px">Du skal ikke lægge noget op for ${esc(c.brand)} i ${MDA[Number(r.ym.slice(5)) - 1]}.${r.items.length ? ' Husk kun:' : ''}</p>` : r.theme.desc ? `<p class="muted" style="font-size:14px">${esc(r.theme.desc)}</p>` : ''}${r.items.map(check).join('')}</div></details>`; }).join('')}</div></section>`;
   h += `<p class="muted" style="font-size:13px">Skal noget ændres? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
-  v.innerHTML = h;
+  v.innerHTML = jumpify(h);
 }
+// Genvejsbjælke øverst i et samarbejde: hop direkte til afsnittene i stedet for at scrolle (vigtigst på mobil)
+const JUMPS = [['s-now', 'Opgaver'], ['s-offer', 'Tilbud'], ['s-brief', 'Brief'], ['svar', 'Dit svar'], ['s-content', 'Content'], ['s-husk', 'Husk'], ['s-pay', 'Honorar'], ['s-docs', 'Aftaler'], ['s-plan', 'Hele planen'], ['s-about', 'Om brandet']];
+function jumpify(h) {
+  const got = JUMPS.filter(([id]) => h.includes(`id="${id}"`));
+  return h.replace('%%JUMP%%', got.length > 1 ? `<nav class="jump" aria-label="Gå til">${got.map(([id, l]) => `<button type="button" class="pill" data-goto="${id}">${l}</button>`).join('')}</nav>` : '');
+}
+const gotoEl = (id) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
 /* ---------------- opret og ret samarbejder (kun admin) ---------------- */
 const ruleText = (r) => unent(String(r).replace(/<[^>]+>/g, '')).trim();
@@ -910,7 +933,7 @@ async function pushOff() {
   S.push.sub = null; toast('Notifikationer er slået fra på denne enhed'); show();
 }
 function pushBox() {
-  const st = admin() && S.pushStatus ? `<p class="muted" style="font-size:12px;margin:0">Telefoner/computere med notifikationer: Limestudio ${S.pushStatus.admin} · creator ${S.pushStatus.creatorN}${S.pushStatus.creator.length ? ' (' + S.pushStatus.creator.map(esc).join(', ') + ')' : ''}</p>` : '';
+  const st = admin() && S.pushStatus ? `<p class="muted" style="font-size:12px;margin:0">Telefoner/computere med notifikationer: Limestudio ${S.pushStatus.admin} · creator ${S.pushStatus.creatorN}${S.pushStatus.creator.length ? ' (' + S.pushStatus.creator.map(esc).join(', ') + ')' : ''}${(S.pushStatus.log || []).length ? `<br>Seneste push: ${S.pushStatus.log.slice(0, 4).map((l) => `${new Date(l.at).toLocaleString("da-DK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} til ${esc(l.who || l.role)} ${l.status >= 200 && l.status < 300 ? '✓' : '✗ ' + (l.status || '') + ' ' + esc(l.err || '')}`).join(' · ')}` : ''}</p>` : '';
   return st + pushBox1();
 }
 function pushBox1() {
@@ -930,8 +953,11 @@ async function loadNotifCount() {
     else if (S.me.sections.includes('plan')) { let t = 0; for (const p of S.profiles) { try { t += (await api('/files/' + encodeURIComponent(p.id) + '/notifs')).filter((n) => n.unread).length; } catch (_) {} } S.ncount = t; }
   } catch (_) { S.ncount = 0; }
   setBadge(S.ncount);
+  // Inde i HOS Studio: fortæl menuen, hvor mange ulæste der er (grønt tal ved Samarbejder)
+  if (admin() && inFrame) { try { parent.postMessage({ hosCreatorNotifs: S.ncount || 0 }, location.origin); } catch (_) {} }
   renderChrome();
 }
+document.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.fold) { S.fold = S.fold || {}; S.fold[d.dataset.fold] = d.open; } }, true);
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a');
   if (!t) return;
@@ -989,6 +1015,10 @@ document.addEventListener('click', async (e) => {
   if (ds.apvoff) { if (!confirm('Luk kundelinket? Kunden kan ikke længere åbne det. Kommentarerne bliver liggende.')) return;
     try { await api('/files/' + encodeURIComponent(S.cur) + '/apv/' + encodeURIComponent(ds.apvoff), { method: 'DELETE' }); const m = { ...(S.apv[S.cur] || {}) }; delete m[ds.apvoff]; S.apv[S.cur] = m; toast('Linket er lukket'); } catch (err) { toast(err.message); }
     return show(); }
+  if (ds.goto) { gotoEl(ds.goto); return; }
+  if (ds.todo) { const [i, key] = ds.todo.split('|'); S.collab = Number(i); window.scrollTo(0, 0); await show();
+    setTimeout(() => { if (key === 'svar') return gotoEl('svar'); const el = document.querySelector(`[data-done="${CSS.escape(key)}"]`); const box = el && el.closest('.chk');
+      if (box) { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.classList.add('flash'); setTimeout(() => box.classList.remove('flash'), 1800); } else gotoEl('s-now'); }, 250); return; }
   if (ds.jump) { const el = document.getElementById('rv-' + ds.jump); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (ds.nseen) { try { await api('/files/' + encodeURIComponent(S.cur) + '/notifs/seen', { method: 'POST', body: {} }); (S.notif[S.cur] || []).forEach((n) => { n.unread = false; }); loadNotifCount(); } catch (err) { toast(err.message); } return show(); }
   if (ds.nopen) { const [ck, task] = ds.nopen.split('|'); const pl = S.data[S.cur] && S.data[S.cur].plan, i = pl ? pl.collabs.findIndex((x) => x.key === ck) : -1;
