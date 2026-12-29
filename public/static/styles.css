@@ -656,3 +656,9 @@ body.one .pbar{display:none}
   body.viewer .tabs .pill{flex:1 1 auto;min-width:0;padding:0 3px;font-size:9.5px;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   body.viewer .tabs .pill .nbadge{display:inline-block;transform:scale(.85);margin-left:1px}
 }
+
+/* Aflyst samarbejde: bånd hen over billedet */
+.cxl{position:relative;display:block}
+.cxl img{filter:grayscale(1);opacity:.55}
+.cxl b{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.92);color:#c2410c;text-align:center;font-weight:500;font-size:15px;letter-spacing:.16em;text-transform:uppercase;padding:8px 4px}
+@media (max-width:700px){.ccard .cxl{flex:none;width:84px;display:flex}.ccard .cxl .ccover{height:100%}.ccard .cxl b{font-size:11px;letter-spacing:.08em;padding:5px 2px}}

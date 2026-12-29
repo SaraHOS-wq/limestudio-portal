@@ -194,10 +194,12 @@ function planView(v, d) {
     // Samarbejder, som creatoren først skal sige ja til (gift.kind 'accept')
     const acc = c.gift && (c.gift.kind === 'accept' || c.gift.kind === 'rsvp') ? gifts[c.key] : undefined;
     // Invitationer (gift.kind 'rsvp'): creatoren markerer selv, om hun deltager
-    const status = c.gift && c.gift.kind === 'rsvp' ? (acc ? (acc.want === 'ja' ? 'Deltager' : 'Deltager ikke') : today > c.to ? 'Afsluttet' : 'Afventer svar') : c.gift && c.gift.kind === 'accept' && !(acc && acc.want === 'ja') ? (acc ? 'Takket nej' : 'Afventer') : today < c.from ? 'Kommende' : today > c.to ? 'Afsluttet' : 'I gang';
+    const status = c.cancelled ? (today > c.to ? 'Afsluttet' : 'Aflyst') : c.gift && c.gift.kind === 'rsvp' ? (acc ? (acc.want === 'ja' ? 'Deltager' : 'Deltager ikke') : today > c.to ? 'Afsluttet' : 'Afventer svar') : c.gift && c.gift.kind === 'accept' && !(acc && acc.want === 'ja') ? (acc ? 'Takket nej' : 'Afventer') : today < c.from ? 'Kommende' : today > c.to ? 'Afsluttet' : 'I gang';
     return { months, all, n, late, next, nextItem, nextDue: nextItem && (nextItem.date || (late[0] || next).due), status }; };
-  const cover = (c, cls) => (c.cover ? `<img class="${cls}" src="${esc(c.cover)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="${cls}"></div>`);
-  const tripLine = (t) => `<div class="trip ${t.to < today ? 'past' : ''}"><span><b>${esc(t.place)}</b>${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
+  // Aflyste samarbejder (cancelled i planen) bliver stående med et bånd hen over billedet, men uden opgaver og deadlines
+  const cover = (c, cls) => (c.cancelled ? `<span class="cxl">${coverImg(c, cls)}<b>Aflyst</b></span>` : coverImg(c, cls));
+  const coverImg = (c, cls) => (c.cover ? `<img class="${cls}" src="${esc(c.cover)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="${cls}"></div>`);
+  const tripLine = (t) => `<div class="trip ${t.to < today || t.cancelled ? 'past' : ''}"><span>${t.cancelled ? `<s>${esc(t.place)}</s> <span class="tag warn">Aflyst</span>` : `<b>${esc(t.place)}</b>`}${t.maybe ? ' <span class="tag">måske</span>' : ''}</span><span class="muted">${span(t.from, t.to)}${t.note ? ' · ' + esc(t.note) : ''}</span></div>`;
   const kb = (n) => (n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   // Content til godkendelse: billeder/video (fuld kvalitet) eller Google Drive-links + tekst, forhåndsvisning, kundedeling og kommentarer
   const isImgF = (f) => LS.mediaType(f) === 'image', isVidF = (f) => LS.mediaType(f) === 'video';
@@ -270,7 +272,7 @@ function planView(v, d) {
     // "Det skal du nu": det næste i hvert aktivt samarbejde, sorteret efter deadline – så man ikke skal åbne hvert kort
     const ended = (m) => ['Afsluttet', 'Takket nej', 'Deltager ikke'].includes(m.status);
     const active = list.filter(({ m }) => !ended(m)), finished = list.filter(({ m }) => ended(m));
-    const todo = active.map(({ c, i, m }) => { const g = c.gift, ans = g && gifts[c.key];
+    const todo = active.filter(({ c }) => !c.cancelled).map(({ c, i, m }) => { const g = c.gift, ans = g && gifts[c.key];
       if (g && !ans && S.gift[p.id]) return { i, c, key: 'svar', text: g.kind === 'rsvp' ? 'Svar på invitationen' : g.kind === 'accept' ? 'Sig ja eller nej til samarbejdet' : 'Svar på gaven', due: m.nextDue || c.from, ask: true };
       return m.nextItem ? { i, c, key: m.nextItem.key, text: m.nextItem.text, due: m.nextDue, late: m.nextDue < today } : null; }).filter(Boolean).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
     const dueTxt = (d) => { if (!d) return ''; const n = Math.round((new Date(d) - new Date(today)) / 864e5); return n < 0 ? 'For sent' : n === 0 ? 'I dag' : n === 1 ? 'I morgen' : n <= 14 ? `Om ${n} dage` : dShort(d); };
@@ -282,12 +284,12 @@ function planView(v, d) {
     const okBox = okC.length ? `<section class="stack" style="gap:14px;max-width:none"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Godkendt content <span class="muted">(${okC.length})</span></h2>${okC.length > 6 ? `<button type="button" class="ubtn" data-okall="1">${S.okAll ? 'Vis færre' : 'Vis alle'}</button>` : ''}</div>
       <div class="okgrid">${okC.slice(0, S.okAll ? undefined : 6).map(({ x, c, rv }) => `<button type="button" class="okcard" data-nopen="${esc(c.key)}|${esc(x.key)}"><span class="okimg">${thumbs(x.key, 1).replace(/<span class="cmore">\+\d+<\/span>/, '')}</span><b>${esc(c.brand)}</b><span>${esc(x.text)}</span><span class="muted">Godkendt ${dayOf(okAt(rv))}</span></button>`).join('')}</div></section>` : '';
     const card = ({ c, i, m }) => `<button type="button" class="ccard" data-collab="${i}">${cover(c, 'ccover')}<span class="cbody">
-        <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' || m.status === 'Deltager' ? 'on' : m.status === 'Afventer svar' ? 'warn' : ''}">${m.status}</span></span>
+        <span class="row" style="justify-content:space-between;gap:8px"><span class="cname">${esc(c.brand)}</span><span class="tag ${m.status === 'I gang' || m.status === 'Deltager' ? 'on' : m.status === 'Afventer svar' || c.cancelled ? 'warn' : ''}">${m.status}</span></span>
         ${admin() && !c.visible ? '<span class="tag" style="border-color:#c2410c;color:#c2410c;align-self:flex-start">Skjult for creator</span>' : ''}
         <span class="muted ctitle" style="font-size:14px">${esc(c.title)}</span>
         <dl class="facts"><dt class="mh">Periode</dt><dd class="mh">${period(c)}</dd><dt class="mh">Indhold</dt><dd class="mh">${esc(c.deliver || '')}</dd>
-          <dt>Næste</dt><dd>${m.nextItem ? `${esc(m.nextItem.text)} <span class="muted">· inden ${dShort(m.nextDue)}</span>` : m.all.length ? 'Alt er lavet' : 'Afventer aftale'}</dd></dl>
-        ${m.all.length ? `<span class="row" style="gap:10px;align-items:center"><span style="flex:1">${bar(m.n, m.all.length)}</span><span class="muted" style="font-size:12px">${m.n}/${m.all.length}</span></span>` : ''}
+          <dt>Næste</dt><dd>${c.cancelled ? 'Du skal ikke gøre noget' : m.nextItem ? `${esc(m.nextItem.text)} <span class="muted">· inden ${dShort(m.nextDue)}</span>` : m.all.length ? 'Alt er lavet' : 'Afventer aftale'}</dd></dl>
+        ${m.all.length && !c.cancelled ? `<span class="row" style="gap:10px;align-items:center"><span style="flex:1">${bar(m.n, m.all.length)}</span><span class="muted" style="font-size:12px">${m.n}/${m.all.length}</span></span>` : ''}
       </span></button>`;
     const fold = (id, sum, body) => `<details class="fold" data-fold="${id}" ${(S.fold || {})[id] ? 'open' : ''}><summary><span>${sum}</span></summary>${body}</details>`;
     v.innerHTML = `<div class="plan wide">${pushBox()}${unread.length ? `<section class="card nbox"><div class="row" style="justify-content:space-between;gap:8px"><span class="cap">Nyt · ${unread.length}</span><button type="button" class="ubtn" data-nseen="1">Markér som læst</button></div>${unread.slice(0, 10).map(nLine).join('')}</section>` : ''}<div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h2 style="font-size:26px;font-weight:400;letter-spacing:-.02em">${first ? 'Hej ' + first + ' – dine samarbejder' : 'Samarbejder · ' + esc(nameOf(p))}</h2>${admin() ? '<button type="button" class="btn" data-cnew="1">+ Nyt samarbejde</button>' : '<span class="muted mh" style="font-size:13px">Klik på et samarbejde for at se alt, hvad du skal lave</span>'}</div>
@@ -321,8 +323,8 @@ function planView(v, d) {
     ${(b.points || []).length ? `<section class="card" id="s-brief"><span class="cap">Brief</span><h2>Det ønsker ${esc(c.brand)}</h2><ul class="musts">${b.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     ${(b.about || []).length ? `<section class="card" id="s-about"><span class="cap">Læs om brandet her</span><h2>Om ${esc(c.brand)}</h2>${b.about.map((x) => `<p style="font-size:15px">${esc(x)}</p>`).join('')}</section>` : ''}`;
   } else h += `
-  <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : ''}">${m.status}</span></div><span>${esc(c.title)}</span><span class="muted" style="font-size:14px">${esc(c.summary)}</span>
-    <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>%%JUMP%%`;
+  <section class="chero">${cover(c, 'hcover')}<div class="hbody"><div class="row" style="justify-content:space-between;gap:8px"><h1>${esc(c.brand)}</h1><span class="tag ${m.status === 'I gang' ? 'on' : c.cancelled ? 'warn' : ''}">${m.status}</span></div><span>${esc(c.title)}</span>${c.cancelled ? '' : `<span class="muted" style="font-size:14px">${esc(c.summary)}</span>`}
+    <dl class="facts row3"><div><dt>Periode</dt><dd>${period(c)}</dd></div><div><dt>Indhold</dt><dd>${esc(c.deliver || '')}</dd></div><div><dt>Lavet</dt><dd>${m.all.length && !c.cancelled ? `${m.n} af ${m.all.length}` : '–'}</dd></div></dl></div></section>%%JUMP%%`;
   // Kun admin: synlighed og kundelink samlet ét sted, med én tydelig handling pr. linje
   if (admin()) { const ap = apvs[c.key], nShared = Object.values(revs).filter((r) => r.client && r.clientCollab === c.key).length, lang = (ap && ap.lang) || 'da';
     h += `<section class="card admbar"><div class="arow"><span class="stack" style="gap:2px"><span class="cap">Creatoren</span><span>${c.visible ? 'Kan se samarbejdet' : 'Kan ikke se samarbejdet endnu'}</span></span><span class="acts">${c.visible ? `<button type="button" class="ubtn" data-cvis="${esc(c.key)}" data-on="0">Skjul</button>` : ''}<button type="button" class="ubtn" data-cedit="${esc(c.key)}">Ret samarbejde</button>${c.visible ? '' : `<button type="button" class="btn lime" data-cvis="${esc(c.key)}" data-on="1">Gør synlig</button>`}</span></div>
@@ -354,6 +356,12 @@ function planView(v, d) {
   const myN = notifs.filter((n) => n.collab === c.key && n.unread);
   if (myN.length) { h += `<section class="card nbox"><span class="cap">Nyt</span>${myN.slice(0, 8).map(nLine).join('')}</section>`;
     setTimeout(() => { api('/files/' + encodeURIComponent(p.id) + '/notifs/seen', { method: 'POST', body: { collab: c.key } }).then(() => { (S.notif[p.id] || []).forEach((n) => { if (n.collab === c.key) n.unread = false; }); loadNotifCount(); }).catch(() => {}); }, 1500); }
+  if (c.cancelled) {
+    h += `<section class="card" id="s-now"><h2>${esc(c.cancelled.title || 'Samarbejdet er aflyst')}</h2><p>${esc(c.cancelled.text || 'Det er ikke længere aktuelt, og du skal ikke gøre noget.')}</p>
+      ${c.rules.length ? `<details><summary>Se, hvad der var aftalt</summary><ul class="musts">${c.rules.map((r) => `<li>${r}</li>`).join('')}</ul></details>` : ''}</section>
+      <p class="muted" style="font-size:13px">Spørgsmål? Skriv til <a href="mailto:sd@limestudio.dk">sd@limestudio.dk</a>.</p></div>`;
+    v.innerHTML = jumpify(h); return;
+  }
   // Samlet overblik: alt content til godkendelse i dette samarbejde (plan-opgaver + ekstra content)
   const xs = Object.entries(extras).filter(([, e]) => e.collab === c.key).map(([k, e]) => ({ key: k, text: e.title, kind: e.kind, extra: true }));
   const rItems = [...m.all.filter((x) => RKINDS.includes(x.kind) && !x.date && (revs[x.key] || up.files.some((f) => f.task === x.key))), ...xs];
